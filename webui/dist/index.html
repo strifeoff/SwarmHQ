@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentum</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="layout" id="layout">
+  <aside class="side" id="side" aria-label="Диалоги">
+    <div class="side-head">
+      <span class="side-title">Диалоги</span>
+      <button id="side-new" type="button" class="ghost icon" title="Новый диалог">＋</button>
+      <button id="side-collapse" type="button" class="ghost icon" title="Свернуть панель">‹</button>
+    </div>
+    <ul id="dialogs" class="list dialogs"></ul>
+    <div class="side-foot">
+      <div class="side-foot-row">
+        <div class="contour-switch" id="contour-switch" role="group" aria-label="Контур запуска">
+          <span class="contour-thumb"></span>
+          <button type="button" class="contour-opt active" data-contour="stable" title="Стабильный контур">stable</button>
+          <button type="button" class="contour-opt" data-contour="dev" title="Контур саморазработки">dev</button>
+        </div>
+        <button id="settings-open" type="button" class="ghost icon" title="Настройки: провайдеры, роли, уведомления">⚙</button>
+      </div>
+      <div id="contour-label" class="muted side-info"></div>
+      <div id="conn" class="muted side-info"></div>
+    </div>
+  </aside>
+  <section class="chat">
+    <button id="side-open" type="button" class="ghost icon side-open hidden" title="Показать диалоги">›</button>
+    <div id="projects" class="project-strip" aria-label="Проекты"></div>
+    <div id="roles" class="role-strip" aria-label="Роли"></div>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <form id="composer" class="composer">
+      <div class="composer-box">
+        <textarea id="prompt" rows="2" placeholder="Вопрос оркестратору… Enter — отправить, Shift+Enter — перенос строки" autofocus></textarea>
+        <button id="auto-approve" type="button" class="send-btn auto-btn" title="Автоподтверждение команд: выключено" aria-label="Автоподтверждение команд" aria-pressed="false">⚡</button>
+        <button id="send" type="submit" class="send-btn" title="Отправить" disabled aria-label="Отправить">↑</button>
+      </div>
+      <span id="status" class="muted"></span>
+    </form>
+  </section>
+</main>
+
+<aside id="role-drawer" class="drawer hidden" aria-label="Работа роли">
+  <div id="drawer-resize" class="drawer-resize" title="Потяни, чтобы изменить ширину панели"></div>
+  <div class="drawer-head">
+    <span id="drawer-title" class="drawer-title">Роль</span>
+    <span id="drawer-model" class="muted drawer-model"></span>
+    <span class="drawer-actions">
+      <button id="drawer-model-btn" type="button" class="ghost" title="Провайдер и модель этой роли">Модель</button>
+      <button id="drawer-close" type="button" class="ghost icon" title="Закрыть панель">×</button>
+    </span>
+  </div>
+  <div id="drawer-status" class="drawer-status muted"></div>
+  <ul id="drawer-events" class="list drawer-events"></ul>
+</aside>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="modal" aria-label="Отклонить" title="Отклонить">✕</button>
+    <h2 id="modal-title">Подтверждение команды</h2>
+    <p class="muted">Модель просит выполнить команду в рабочей области:</p>
+    <pre id="modal-command" class="code"></pre>
+    <div class="modal-actions">
+      <button id="modal-yes" type="button" class="primary">Выполнить</button>
+      <span id="modal-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="question-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="question-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="question-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <h2 id="question-title">Роль задаёт вопрос</h2>
+    <p class="muted">Роль не знает ответа и спрашивает вас — ответ уйдёт ей прямо в задачу:</p>
+    <div id="question-text" class="code"></div>
+    <div id="question-options" class="question-options hidden"></div>
+    <textarea id="question-answer" rows="3" placeholder="ваш ответ…"></textarea>
+    <div class="modal-actions">
+      <button id="question-send" type="button" class="primary">Ответить</button>
+      <span id="question-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="confirm-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <h2 id="confirm-title">Подтверждение</h2>
+    <p id="confirm-text" class="muted"></p>
+    <div class="modal-actions">
+      <button id="confirm-yes" type="button" class="primary">Подтвердить</button>
+    </div>
+  </div>
+</div>
+
+<div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="modal-box modal-settings wide">
+    <div class="set-grid">
+      <aside class="set-side">
+        <div class="set-brand">
+          <span class="set-brand-name">Настройки</span>
+          <span class="set-brand-sub muted" id="settings-path"></span>
+        </div>
+        <nav class="set-nav" aria-label="разделы настроек">
+          <button id="tab-providers" type="button" class="set-nav-item active">Провайдеры и модели</button>
+          <button id="tab-roles" type="button" class="set-nav-item">Роли</button>
+          <button id="tab-notify" type="button" class="set-nav-item">Уведомления</button>
+          <button id="tab-appearance" type="button" class="set-nav-item">Оформление</button>
+          <button id="tab-json" type="button" class="set-nav-item">JSON</button>
+        </nav>
+        <div class="set-actions">
+          <button id="settings-save" type="button" class="set-btn primary">Сохранить</button>
+          <button id="settings-save-apply" type="button" class="set-btn">Сохранить и перезапустить</button>
+          <span id="settings-modal-status" class="muted set-status"></span>
+        </div>
+      </aside>
+      <div class="set-main">
+        <div class="set-pane-head">
+          <h2 id="settings-title" class="set-pane-title">Провайдеры и модели</h2>
+          <button id="settings-close" type="button" class="set-close" aria-label="закрыть">✕</button>
+        </div>
+        <div class="set-pane-body">
+          <div id="pane-form">
+            <p class="muted set-help">Каждый провайдер — компактная строка: нажмите на неё, чтобы раскрыть настройки. Новый провайдер добавляется кнопкой ниже: локальный сервер или облачный (по API-ключу, а ChatGPT — по подписке через вход в браузере).</p>
+            <div id="providers" class="list"></div>
+            <button id="provider-add" type="button" class="set-add">＋ Добавить провайдера</button>
+            <div id="provider-status" class="muted"></div>
+          </div>
+          <div id="pane-roles" class="hidden">
+            <p class="muted set-help">Роли живут в двух местах: <b>команда текущего чата</b> — у каждого чата она своя (сохраняются вместе с выбранными моделями, переключаются вместе с чатом) и лежит в roles.json; <b>библиотека</b> — каталог всех созданных ролей, откуда роль можно добавить в любой чат или удалить совсем. Здесь роли чата видны списком; создаются и редактируются кнопкой «+» на панели ролей.</p>
+            <ul id="roles-list" class="list"></ul>
+            <button id="role-add" type="button" class="set-add">＋ Добавить роль</button>
+            <div id="roles-status" class="muted"></div>
+          </div>
+          <div id="pane-notify" class="hidden">
+            <p class="muted set-help">Каждое уведомление включается отдельно и имеет свой сигнал; кнопка «Проверить» у каждой строки покажет и звук, и вид уведомления. Сохраняется сразу.</p>
+            <div class="notify-row">
+              <label><input id="notify-enabled" type="checkbox"> уведомления включены</label>
+            </div>
+            <ul id="notify-events" class="notify-list"></ul>
+            <div id="notify-status" class="muted"></div>
+          </div>
+          <div id="pane-appearance" class="hidden">
+            <p class="muted set-help">Масштаб, размеры и шрифты интерфейса. Применяется сразу ко всему окну и сохраняется в программе: переживает перезапуск и переключение контуров.</p>
+            <div class="appear-row">
+              <label for="appear-scale">Масштаб</label>
+              <input id="appear-scale" type="range" min="75" max="150" step="5">
+              <span id="appear-scale-val" class="muted"></span>
+            </div>
+            <div class="appear-row">
+              <label for="appear-size">Размер шрифта</label>
+              <input id="appear-size" type="range" min="10" max="20" step="1">
+              <span id="appear-size-val" class="muted"></span>
+            </div>
+            <div class="appear-row">
+              <label for="appear-font-ui">Шрифт интерфейса (обычный текст)</label>
+              <select id="appear-font-ui"></select>
+            </div>
+            <div class="appear-row">
+              <label for="appear-font-code">Шрифт кода (блоки кода и JSON)</label>
+              <select id="appear-font-code"></select>
+            </div>
+            <div class="appear-row">
+              <button id="appear-reset" type="button" class="ghost">Сбросить настройки оформления</button>
+            </div>
+            <div id="appear-status" class="muted"></div>
+          </div>
+          <div id="pane-json" class="hidden">
+            <p class="muted set-help">Прямое редактирование settings.json. Проверка формата — при сохранении.</p>
+            <textarea id="settings-text" rows="16" spellcheck="false"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="role-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="role-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="role-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <div class="modal-head">
+      <button id="role-back" type="button" class="modal-back" title="Назад">‹ Назад</button>
+      <h2 id="role-title">Роль</h2>
+    </div>
+    <label class="field"><span class="field-label">Название роли</span>
+      <input id="role-name" placeholder="например researcher" spellcheck="false">
+    </label>
+    <div class="item-body muted">Модель роль не хранит: её назначают горячей подмене — долгое нажатие на карточку роли открывает выбор провайдера и модели. Выбор сохраняется в этом чате.</div>
+    <div class="role-tools">
+      <span class="field-label">Инструменты роли</span>
+      <div id="role-tools" class="tools-grid"></div>
+      <div class="item-body muted">Отметьте, чем роль может пользоваться. Инструменты задач (делегирование) главная роль получает автоматически.</div>
+    </div>
+    <label class="field role-system-field">
+      <span class="field-label">Системный промпт</span>
+      <textarea id="role-system" class="role-system" rows="9" spellcheck="false" placeholder="как роль должна себя вести: стиль, границы, что обязательно делать"></textarea>
+      <div class="ta-grip" id="role-system-grip" title="Потяните за нижний край, чтобы изменить высоту"></div>
+    </label>
+    <div class="modal-actions">
+      <button id="role-save" type="button" class="primary">Сохранить</button>
+      <button id="role-delete" type="button" class="ghost">Удалить роль</button>
+      <span id="role-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="role-picker-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="role-picker-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="role-picker-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <h2 id="role-picker-title">Мои роли</h2>
+    <p class="muted">Выберите роль, чтобы добавить её в чат, или создайте новую. Библиотека хранит все роли, которые вы когда-либо создавали, даже те, что уже убраны из чата.</p>
+    <div id="role-picker-list" class="role-picker-list"></div>
+    <div class="modal-actions">
+      <button id="role-picker-new" type="button" class="primary">Создать новую роль</button>
+      <span id="role-picker-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="project-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="project-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="project-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <h2 id="project-title">Доступ к папке проекта</h2>
+    <p class="muted">Выберите папку на этом компьютере или введите путь вручную — роли получат в ней файловые инструменты. После добавления нажмите на её карточку, чтобы переключиться.</p>
+    <label class="field"><span class="field-label">Путь к папке</span>
+      <input id="project-path" placeholder="например /Users/you/projects/demo" spellcheck="false">
+    </label>
+    <div class="modal-actions">
+      <button id="project-browse" type="button" class="primary">Выбрать папку…</button>
+      <button id="project-add-confirm" type="button">Добавить</button>
+      <span id="project-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="model-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="model-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="model-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <h2 id="model-title">Провайдер и модель роли</h2>
+    <p class="muted" id="model-role-name"></p>
+    <div class="card-grid">
+      <label class="field"><span class="field-label">Провайдер</span>
+        <select id="model-provider"></select>
+      </label>
+      <label class="field"><span class="field-label">Модель</span>
+        <select id="model-select"></select>
+      </label>
+    </div>
+    <div class="form-row">
+      <button id="model-fetch" type="button" class="ghost">Загрузить с сервера</button>
+      <span id="model-fetch-status" class="item-body muted"></span>
+    </div>
+    <label class="field"><span class="field-label">Или введите вручную</span>
+      <input id="model-input" placeholder="например qwen3-coder:8b" spellcheck="false">
+    </label>
+    <div class="item-body muted">Смена действует сразу, без перезапуска. Провайдера и модели этой роли можно менять в любой момент — сами роли к провайдеру не привязаны.</div>
+    <div class="modal-actions">
+      <button id="model-apply" type="button" class="primary">Применить</button>
+      <span id="model-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="provider-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="provider-modal-title">
+  <div class="modal-box">
+    <button class="modal-x" data-dismiss="provider-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <h2 id="provider-modal-title">Новый провайдер</h2>
+    <p class="muted">Где находится сервер моделей? Локальный — свой сервер в сети (Ollama, LM Studio, домашний vLLM). Облачный — внешний провайдер: по API-ключу или, для ChatGPT, по подписке через вход в браузере.</p>
+    <div class="card-grid">
+      <label class="field"><span class="field-label">Расположение</span>
+        <select id="provider-kind">
+          <option value="local">Локальный — сервер в локальной сети</option>
+          <option value="cloud">Облачный — внешний провайдер</option>
+        </select>
+      </label>
+      <label class="field" id="provider-vendor-field"><span class="field-label">Провайдер</span>
+        <select id="provider-vendor"></select>
+      </label>
+    </div>
+    <div id="provider-vendor-hint" class="item-body muted"></div>
+    <div class="modal-actions">
+      <button id="provider-modal-add" type="button" class="primary">Добавить</button>
+      <span id="provider-modal-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="provider-edit-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="provider-edit-title">
+  <div class="modal-box wide">
+    <button class="modal-x" data-dismiss="provider-edit-modal" aria-label="Закрыть" title="Закрыть">✕</button>
+    <div class="modal-head">
+      <h2 id="provider-edit-title">Провайдер</h2>
+    </div>
+    <div id="provider-edit-body" class="set-pane-body"></div>
+    <div class="modal-actions">
+      <button id="provider-edit-remove" type="button" class="ghost">Удалить провайдера</button>
+      <button id="provider-edit-done" type="button" class="primary">Готово</button>
+      <span id="provider-edit-status" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

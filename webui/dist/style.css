@@ -1,0 +1,988 @@
+/* Agentum web interface: dark, compact, no external fonts or assets. */
+:root {
+  --bg: #14161a;
+  --panel: #1b1e24;
+  --panel-2: #21252c;
+  --line: #2c313a;
+  --text: #d7dbe2;
+  --muted: #8b929e;
+  --accent: #4c8dff;
+  --ok: #46c07a;
+  --warn: #e0a44a;
+  --bad: #e06c6c;
+  --gold: #d4af37;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  color: var(--text);
+  /* The appearance settings push their variables onto the root element; the
+     fallbacks are the shipped look. */
+  font: var(--font-size, 13px)/1.45 var(--font-ui, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+body {
+  /* The ambient light the glass blurs: two soft glows over the base colour.
+     A browser without these gradients simply keeps the flat background. */
+  background:
+    radial-gradient(1100px 700px at 88% -12%, rgba(76, 141, 255, 0.09), transparent 60%),
+    radial-gradient(900px 650px at -8% 112%, rgba(126, 87, 226, 0.07), transparent 55%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+body { display: flex; flex-direction: column; }
+
+.muted { color: var(--muted); }
+
+.layout {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+  min-height: 0;
+}
+
+/* Collapsed: the dialogs panel folds away and the chat takes the whole width. */
+.layout.collapsed { grid-template-columns: minmax(0, 1fr); }
+.layout.collapsed .side { display: none; }
+
+.side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  overflow: hidden;
+}
+.side-head { display: flex; align-items: center; gap: 4px; }
+.side-title {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  margin-right: auto;
+}
+.dialogs { overflow-y: auto; flex: 1 1 auto; }
+
+/* The sidebar footer: the contour switch, the restart label, and the compact
+   run facts. */
+.side-foot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.side-foot-row { display: flex; align-items: center; gap: 6px; }
+.side-foot-row .contour-switch { flex: 1 1 auto; }
+
+/* The settings gear: a round button next to the contour switch. */
+#settings-open {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+}
+#settings-open:hover { color: var(--accent); border-color: var(--accent); }
+.side-info {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-info:empty { display: none; }
+
+/* The contour switch: a two-segment pill with a sliding thumb; the dev
+   segment warms up to amber so the mode of the run reads at a glance. */
+.contour-switch {
+  position: relative;
+  display: flex;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px;
+}
+.contour-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: 999px;
+  background: var(--accent);
+  transition: transform .18s ease, background .18s ease;
+}
+.contour-switch.dev .contour-thumb { transform: translateX(100%); background: var(--warn); }
+.contour-opt {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 50%;
+  background: none;
+  border: none;
+  border-radius: 999px;
+  padding: 3px 0;
+  font-size: 11px;
+  letter-spacing: .04em;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color .15s;
+}
+.contour-opt.active { color: #fff; font-weight: 600; }
+.contour-switch.restarting { opacity: .6; }
+.contour-switch.restarting .contour-opt { cursor: default; }
+.dialog-item { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.dialog-item.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.dialog-body { flex: 1 1 auto; min-width: 0; }
+.dialog-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dialog-pin { font-size: 10px; margin-right: 3px; }
+.dialog-rename-input { width: 100%; font: inherit; }
+
+/* The trash button of a dialog row: it stays invisible until the cursor is
+   on the row, then appears grey and turns red under its own cursor. */
+.dialog-del {
+  background: none;
+  border: none;
+  color: var(--muted);
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity .12s, color .12s;
+}
+.dialog-item:hover .dialog-del { opacity: 1; }
+.dialog-del:hover { color: var(--bad); }
+.dialog-del svg { display: block; }
+
+/* The right-click menu of a dialog row; it is the topmost surface, so it
+   keeps the highest z-index and always paints above the dialogs and the
+   floating card actions. */
+.ctx-menu {
+  position: fixed;
+  z-index: 60;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+}
+.ctx-menu.hidden { display: none; }
+.ctx-menu button {
+  background: none;
+  border: none;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 4px;
+  color: var(--text);
+}
+.ctx-menu button:hover { background: var(--panel-2); }
+.ctx-menu button.danger { color: var(--bad); }
+.ctx-menu button.danger:hover { background: rgba(224, 108, 108, .12); }
+
+.side-open { align-self: flex-start; }
+
+.chat { min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+
+.chat {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.chat-head { display: flex; align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+
+select, textarea, button, input {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
+select:focus, textarea:focus, button:focus, input:focus { outline: 1px solid var(--accent); }
+
+#settings-text { width: 100%; resize: vertical; }
+
+/* The answer field of the question dialog spans the whole dialog, like the
+   settings editor: a narrow field made the free text awkward next to the
+   option buttons above it. */
+#question-answer { width: 100%; resize: vertical; }
+
+/* The project cards on the very top of the chat: the plain chat, one card per
+   granted folder, and the dashed card that opens the folder dialog. */
+.project-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px;
+  flex: 0 0 auto;
+}
+.role-card.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* The role cards on the top of the chat: one card per role, the main one is
+   gold, and the dashed card adds a new role. */
+.chat-title { font-weight: 600; }
+.role-strip {
+  display: flex;
+  /* The corner actions float about 11px beyond a card (and a little more on
+     hover), so the gap keeps a full float between neighbours: the buttons of
+     one card never touch the next one. */
+  gap: 28px;
+  overflow-x: auto;
+  /* The same float runs to the edges: the strip keeps room on every side, so
+     the first and the last card are not flush against the window edge. */
+  padding: 14px;
+  flex: 0 0 auto;
+}
+.role-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 190px;
+  max-width: 260px;
+  text-align: left;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  position: relative;
+}
+.role-card:hover:not(:disabled) { border-color: var(--accent); }
+.role-card.main {
+  border-color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.role-card.main .role-card-title { color: var(--gold); }
+.role-card.add {
+  border-style: dashed;
+  color: var(--muted);
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  min-width: 110px;
+}
+.role-card.add:hover { border-color: var(--accent); color: var(--text); }
+
+/* The corner actions of a role card: the star makes the role the main one,
+   the basket removes it from the chat. They float on the corners of the card,
+   outside its content, and are siblings of the card rather than children, so
+   a tap on them never opens the drawer or the model window of the card. */
+.role-card-wrap { position: relative; flex: 0 0 auto; }
+.role-action {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  z-index: 2;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: transform 0.12s ease, opacity 0.12s ease, background 0.12s ease;
+}
+/* On hover the button grows and lights up: small and quiet at rest, big and
+   interactive under the cursor. */
+.role-action:hover {
+  opacity: 1;
+  transform: scale(1.35);
+  background: var(--panel-2);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.role-action:active { transform: scale(1.1); }
+.role-action.star { top: -8px; right: -8px; }
+/* A set state stays fully visible: the lit gold star and the lit effort are
+   the answer to "is this configured", so they never fade away. */
+.role-action.star.on { color: var(--gold); border-color: var(--gold); opacity: 1; }
+.role-action.trash { bottom: -8px; right: -8px; }
+.role-action.trash:hover { color: var(--bad); border-color: var(--bad); }
+.role-action svg { display: block; }
+/* The reasoning effort button sits on the bottom left corner, opposite the
+   basket; it lights up in the accent colour when an effort is set. */
+.role-action.effort { bottom: -8px; left: -8px; }
+.role-action.effort.on { color: var(--accent); border-color: var(--accent); opacity: 1; }
+/* The effort menu floats over everything, pinned below the brain button in
+   viewport coordinates (openReasoningMenu places it); it rides on the body,
+   so the clip of the role strip never cuts it. */
+.reasoning-menu {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.reasoning-menu button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.reasoning-menu button:hover { background: var(--panel-3, rgba(255, 255, 255, 0.06)); }
+.reasoning-menu button.on { color: var(--accent); }
+/* The health badge shares the top corner with the star, so a card that
+   carries the actions keeps its badge to the left of the star. */
+.role-card.has-actions .role-card-status { right: 28px; }
+.role-card-title {
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* The health badge sits on the top right corner: the title keeps clear of
+     it, so a long name ends in an ellipsis instead of running underneath. */
+  padding-right: 56px;
+}
+/* A card that carries the corner actions keeps its title clear of the badge
+   and the star as well. */
+.role-card.has-actions .role-card-title { padding-right: 80px; }
+.role-card-model { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role-card-busy { font-size: 11px; color: var(--warn); }
+/* The model health in the top corner of the card: green when the server is
+   up and lists the model, yellow when it is up but the model is not listed
+   yet, red when it does not answer. */
+.role-card-status {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.role-card-status.online { color: var(--ok); }
+.role-card-status.steady { color: var(--warn); }
+.role-card-status.offline { color: var(--bad); }
+.tools-main { margin-top: 2px; }
+.tools-main span { color: var(--gold); }
+.tools-main input { width: auto; accent-color: var(--gold); }
+
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.ghost { background: transparent; }
+
+/* The ready answers of a question: one button per option, a click answers the
+   question with exactly that text; the free text field stays below them. */
+.question-options { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; }
+.question-option {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.question-option:hover { border-color: var(--accent); background: var(--panel); }
+
+.messages {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.msg { border-left: 2px solid var(--line); padding: 2px 8px; white-space: pre-wrap; word-break: break-word; }
+.msg .who { color: var(--muted); font-size: 11px; text-transform: lowercase; }
+.msg.user { border-left-color: var(--accent); }
+.msg.answer { border-left-color: var(--ok); }
+.msg.error { border-left-color: var(--bad); }
+.msg.note { color: var(--muted); }
+
+.composer { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
+/* The input box carries the send button inside it, at the bottom right. */
+.composer-box { position: relative; }
+/* The box runs down to the bottom of the window like the reference: a tall
+   field with the buttons floating inside its bottom right corner. */
+.composer textarea { display: block; width: 100%; resize: vertical; min-height: 96px; padding-bottom: 38px; }
+/* The placeholder stays quiet: translucent grey and italic, so the prompt of
+   the user never competes with the hint of the field. */
+.composer textarea::placeholder { color: var(--muted); opacity: 0.55; font-style: italic; }
+#status:empty { display: none; }
+
+/* The single composer button inside the input: an arrow that glows blue
+   while there is text to send, a square that stops the answer in flight. */
+.send-btn {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  background: var(--panel-2);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  transition: background .12s, color .12s, border-color .12s, box-shadow .12s;
+}
+.send-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: 0 0 8px rgba(76, 141, 255, .55);
+}
+.send-btn.stop {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+  font-size: 11px;
+}
+.send-btn:disabled { opacity: .45; cursor: default; box-shadow: none; }
+/* The auto-approval switch sits left of the send button: a bolt that
+   glows gold while commands are approved without asking. */
+.auto-btn { right: 42px; font-size: 13px; }
+.auto-btn.active {
+  background: var(--gold, #d4a017);
+  border-color: var(--gold, #d4a017);
+  color: #1c1200;
+  box-shadow: 0 0 8px rgba(212, 160, 23, .55);
+}
+
+.side { overflow-y: auto; }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.panel.grow { flex: 1 1 auto; min-height: 120px; display: flex; flex-direction: column; }
+.panel.grow .list { overflow-y: auto; }
+
+h2 { font-size: 12px; margin: 0 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.list li { background: var(--panel-2); border-radius: 4px; padding: 4px 6px; word-break: break-word; }
+
+.item-head { display: flex; gap: 6px; align-items: baseline; }
+.item-title { font-weight: 600; }
+.item-meta { color: var(--muted); font-size: 11px; margin-left: auto; white-space: nowrap; }
+.item-body { color: var(--muted); font-size: 12px; }
+
+.state { font-size: 11px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--line); }
+.state.running, .state.busy { color: var(--warn); border-color: var(--warn); }
+.state.done, .state.approved, .state.idle { color: var(--ok); border-color: var(--ok); }
+.state.failed, .state.denied, .state.timeout, .state.error { color: var(--bad); border-color: var(--bad); }
+.state.cancelled { color: var(--muted); }
+
+.events li { font-size: 12px; }
+.usage { font-size: 12px; white-space: pre-wrap; }
+
+.modal {
+  position: fixed;
+  inset: 0;
+  /* The dialogs of the page paint above the floating card actions, which
+     carry a small positive z-index: the modal keeps a higher one so the
+     corner icons never show through an open dialog. */
+  z-index: 40;
+  background: rgba(0, 0, 0, .55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal.hidden { display: none; }
+.hidden { display: none; }
+.modal-box {
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  max-width: 620px;
+  width: 100%;
+}
+.modal-box.wide { max-width: 860px; }
+
+/* The corner cross of a dialog: it replaces the old cancel button, so every
+   dialog is closed the same way — by the cross or by the Escape key. */
+.modal-x {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 9px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.modal-x:hover { color: var(--text); border-color: var(--line); background: var(--panel-2); }
+
+/* The back arrow of a dialog: it sits in the header row before the title and
+   returns to the previous screen instead of closing the whole dialog. */
+.modal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.modal-head h2 { margin: 0; }
+.modal-back {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 9px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.modal-back:hover { color: var(--text); border-color: var(--line); background: var(--panel-2); }
+
+/* The main action of a dialog: the accent button the rest of the interface
+   uses for its primary action. */
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+button.primary:hover { filter: brightness(1.1); }
+button.primary:active { filter: brightness(.95); }
+
+.tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+.tabs .tab.active { border-color: var(--accent); }
+
+/* The settings dialog: a rail on the left with the sections and the save
+   row, the content on the right. Built on the same dark tokens as the rest
+   of the interface; it collapses to one column on a narrow window. */
+.modal-settings { max-width: 900px; padding: 0; overflow: hidden; }
+.set-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 420px; }
+.set-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 12px;
+  background: var(--panel-2);
+  border-right: 1px solid var(--line);
+}
+.set-brand { display: flex; flex-direction: column; gap: 2px; }
+.set-brand-name { font-weight: 700; letter-spacing: .04em; }
+.set-brand-sub { font-size: 11px; word-break: break-all; }
+.set-nav { display: flex; flex-direction: column; gap: 2px; }
+.set-nav-item {
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 7px 9px;
+  color: var(--text);
+}
+.set-nav-item:hover { background: var(--panel); border-color: var(--line); }
+.set-nav-item.active { background: var(--panel); border-color: var(--accent); color: #fff; }
+.set-actions { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+.set-btn { width: 100%; padding: 7px 9px; border-radius: 6px; }
+.set-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.set-btn.primary:hover { filter: brightness(1.1); }
+.set-status { font-size: 11px; word-break: break-word; }
+.set-main { display: flex; flex-direction: column; min-width: 0; }
+.set-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.set-pane-title { font-size: 13px; margin: 0; color: var(--text); text-transform: none; letter-spacing: 0; }
+.set-close {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 8px;
+  color: var(--muted);
+}
+.set-close:hover { color: var(--text); border-color: var(--line); }
+.set-pane-body { padding: 12px 14px; overflow-y: auto; max-height: 62vh; display: flex; flex-direction: column; gap: 10px; }
+.set-help { margin: 0; font-size: 12px; }
+.notify-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+
+/* The notification rows: the toggle on the left, the name with its gray hint
+   in the middle, the sound toggle and the preview button on the right. */
+.notify-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.notify-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.notify-item input[type="checkbox"] { margin: 0; flex: 0 0 auto; }
+.notify-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.notify-name { font-weight: 600; }
+.notify-hint { font-size: 11px; }
+.notify-sound-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.notify-test { white-space: nowrap; padding: 3px 10px; font-size: 12px; flex: 0 0 auto; }
+@media (max-width: 720px) {
+  .set-grid { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  .set-side { border-right: none; border-bottom: 1px solid var(--line); }
+  .set-actions { margin-top: 4px; }
+  .set-pane-body { max-height: 50vh; }
+}
+.form-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.form-row label { color: var(--muted); white-space: nowrap; }
+#providers { max-height: 55vh; overflow-y: auto; }
+.card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.field { display: flex; flex-direction: column; gap: 2px; }
+.field-label { color: var(--muted); font-size: 11px; }
+
+/* The role editor's system prompt: always visible and tall. The native corner
+   resize handle is replaced by a full-width grip under the field, so it is
+   grabbed easily and stretched along the whole bottom edge. The role modal
+   scrolls internally when its content is taller than the screen. */
+.role-system { width: 100%; resize: none; min-height: 10em; line-height: 1.5; }
+.ta-grip { height: 14px; margin-top: 2px; cursor: ns-resize; display: flex; align-items: center; justify-content: center; border-radius: 4px; touch-action: none; }
+.ta-grip::before { content: ""; width: 72px; height: 4px; border-radius: 2px; background: var(--line); }
+.ta-grip:hover::before, .ta-grip.active::before { background: var(--accent); }
+#role-modal .modal-box { max-height: calc(100vh - 32px); overflow-y: auto; }
+.models { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; align-items: center; }
+.chip { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1px 4px 1px 8px; display: inline-flex; gap: 4px; align-items: center; }
+.chip-x { background: none; border: none; color: var(--muted); padding: 0 2px; }
+.chip-x:hover { color: var(--bad); }
+.model-help { margin: -4px 0 8px; }
+
+/* Settings cards: the providers and the roles share one card language — a
+   head with the name and badges, a muted body, and actions on the right. The
+   main role carries the gold accent, the same one the role strip uses. */
+.set-card {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.set-card.main { border-color: var(--gold); box-shadow: 0 0 0 1px rgba(212, 175, 55, .22); }
+
+/* The compact provider rows of the settings list: the name, the account of a
+   cloud provider, and the model summary — the full form opens in its own
+   window, so a click on the row is the way in. */
+.provider-row { cursor: pointer; }
+.provider-row:hover { border-color: var(--gold); }
+.provider-account {
+  margin-left: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}
+.provider-models { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+#provider-edit-body { max-height: 60vh; overflow-y: auto; padding: 12px; }
+.set-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.set-card-title { font-weight: 700; word-break: break-word; }
+.set-card-title.gold { color: var(--gold); }
+.set-badge {
+  font-size: 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 8px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.set-badge.gold { color: var(--gold); border-color: var(--gold); }
+.set-badge.ok { color: var(--ok); border-color: var(--ok); }
+.set-badge.warn { color: var(--warn); border-color: var(--warn); }
+.set-badge.bad { color: var(--bad); border-color: var(--bad); }
+.set-card-body { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.set-card-actions { margin-left: auto; display: flex; gap: 6px; flex: 0 0 auto; }
+.set-card-system { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-empty { color: var(--muted); font-size: 12px; padding: 10px 2px; }
+.set-add {
+  display: block;
+  width: 100%;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  padding: 10px;
+  cursor: pointer;
+  text-align: center;
+}
+.set-add:hover { border-color: var(--accent); color: var(--text); }
+.set-card details.advanced { margin-top: 8px; }
+.set-card details.advanced summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.set-card details.advanced[open] summary { margin-bottom: 6px; }
+.set-card .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fetch-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fetch-row button { white-space: nowrap; flex: 0 0 auto; }
+.fetch-status { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The tool checkboxes of the role editor, grouped by kind. */
+.role-tools { margin: 8px 0; }
+.tools-grid { display: flex; flex-direction: column; gap: 6px; max-height: 34vh; overflow-y: auto; margin-top: 4px; }
+.tools-group { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+.tools-group-title { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; }
+.tools-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.tools-check input { width: auto; }
+
+#roles-list { max-height: 55vh; overflow-y: auto; }
+.code {
+  background: #0f1115;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 8px;
+  margin: 8px 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  /* The code font of the appearance settings; the fallback is the shipped
+     monospace stack. */
+  font-family: var(--font-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+/* The JSON editor is code too: it wears the code font. */
+#settings-text { font-family: var(--font-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+
+/* The rows of the appearance pane: a label, the control, and its value. */
+.appear-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.appear-row label { flex: 0 0 260px; }
+.appear-row input[type="range"] { flex: 1 1 auto; }
+.appear-row select { flex: 1 1 auto; }
+.modal-actions { display: flex; align-items: center; gap: 8px; }
+
+/* The "+ Роль" picker: the catalog of the roles the user has created, one
+   clickable card each. A role already in the chat is dimmed and marked, so it
+   is not added twice. */
+.role-picker-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; margin: 8px 0; }
+.role-picker-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  text-align: left; width: 100%;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px 10px; cursor: pointer;
+}
+.role-picker-item:hover:not(:disabled) { border-color: var(--accent); }
+.role-picker-item:disabled { cursor: default; opacity: .55; }
+.role-picker-head { display: flex; align-items: baseline; gap: 8px; width: 100%; }
+.role-picker-name { font-weight: 600; }
+.role-picker-badge {
+  margin-left: auto; font-size: 11px; color: var(--ok);
+  border: 1px solid var(--ok); border-radius: 3px; padding: 0 4px; white-space: nowrap;
+}
+.role-picker-model { font-size: 12px; }
+.role-picker-system {
+  font-size: 12px; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { max-height: 40vh; }
+}
+
+/* The role drawer: the work of one role, over the chat on the right. It sits
+   above the floating card actions, which carry a small positive z-index, so
+   the corner icons never show through the open drawer. */
+.drawer {
+  position: fixed;
+  z-index: 20;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 460px;
+  width: min(460px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, .35);
+  overflow: hidden;
+}
+.drawer.hidden { display: none; }
+
+/* The grip on the left edge of the drawer: dragging it changes the width,
+   the chosen width is kept for the next open. */
+.drawer-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.drawer-resize:hover, .drawer-resize.active { background: rgba(76, 141, 255, .35); }
+.drawer.resizing { user-select: none; -webkit-user-select: none; }
+.drawer.resizing .drawer-events { pointer-events: none; }
+.drawer-head { display: flex; align-items: baseline; gap: 8px; flex: 0 0 auto; }
+.drawer-title { font-weight: 700; }
+.drawer-model { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-actions { margin-left: auto; display: flex; gap: 6px; flex: 0 0 auto; }
+.drawer-status { flex: 0 0 auto; font-size: 11px; }
+.drawer-events { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+
+/* One line of the role's journal: the colour of the left border is the
+   outcome, so a failed task stands out without reading. */
+.drawer-item { border-left: 2px solid var(--line); padding: 4px 8px; }
+.drawer-item .item-body { white-space: pre-wrap; word-break: break-word; }
+.drawer-item.good { border-left-color: var(--ok); }
+.drawer-item.bad { border-left-color: var(--bad); }
+.drawer-item.tool { border-left-color: var(--accent); }
+.drawer-item.muted { opacity: .7; }
+
+/* The card whose work the drawer shows. A card is pressed and held, so its
+   text must not be selected while the gesture is recognised. */
+.role-card.watching { outline: 1px solid var(--accent); outline-offset: 1px; }
+.role-card { user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+
+@media (max-width: 620px) {
+  .drawer { width: 100vw; }
+}
+
+/* ===== The liquid glass layer =====
+   Modern depth over the compact design: translucent panels with a blur, a
+   hairline highlight along the top edge, soft shadows, and cards that lift
+   on hover. The whole layer sits behind @supports, so a browser or a
+   compositor without backdrop-filter (older Linux, disabled compositing)
+   keeps the solid look above — nothing breaks, it simply stays flat. */
+
+:root {
+  --glass-bg: rgba(24, 27, 33, 0.66);
+  --glass-bg-soft: rgba(33, 37, 44, 0.55);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-highlight: rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.32);
+}
+
+@supports ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  /* The panels of the window: the sidebar, the drawer, and every modal box. */
+  .side,
+  .modal-box,
+  .drawer,
+  .reasoning-menu {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+  }
+  .modal-box { border-radius: 14px; }
+  .side { border-radius: 10px; }
+
+  /* The dialog overlay dims and blurs the page behind the box. */
+  .modal {
+    background: rgba(0, 0, 0, 0.45);
+    -webkit-backdrop-filter: blur(6px) saturate(1.2);
+    backdrop-filter: blur(6px) saturate(1.2);
+  }
+
+  /* The cards: project and role cards, chat entries in the sidebar, and the
+     rows of the lists in the settings. */
+  .role-card,
+  .dialog-item,
+  .list li,
+  .role-picker-item {
+    background: var(--glass-bg-soft);
+    -webkit-backdrop-filter: blur(14px) saturate(1.35);
+    backdrop-filter: blur(14px) saturate(1.35);
+    border-color: var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight);
+  }
+  .role-card { border-radius: 10px; }
+
+  /* The input surfaces wear a lighter glass: enough contrast to read, still
+     translucent against the ambient glows. */
+  .composer textarea,
+  #settings-text,
+  #question-answer {
+    background: var(--glass-bg-soft);
+    -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    backdrop-filter: blur(14px) saturate(1.3);
+    border-color: var(--glass-border);
+  }
+
+  /* The cards and the rows lift under the cursor. */
+  .role-card,
+  .dialog-item,
+  .role-picker-item {
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+  .role-card:hover:not(:disabled),
+  .dialog-item:hover,
+  .role-picker-item:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3), inset 0 1px 0 var(--glass-highlight);
+  }
+  /* The main card keeps its gold ring under the lift. */
+  .role-card.main:hover:not(:disabled) {
+    box-shadow: inset 0 0 0 1px var(--gold), 0 6px 18px rgba(0, 0, 0, 0.3);
+  }
+  .role-card:active:not(:disabled) { transform: translateY(0); }
+
+  /* A soft focus glow instead of the plain outline, only for the keyboard. */
+  button:focus-visible,
+  .role-card:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.4);
+  }
+}
+
+/* The scrollbars go thin and quiet: a track that is barely there and a
+   rounded thumb that wakes up under the cursor. */
+* { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+
+/* The motion respects the system preference: a user who asked for calm gets
+   none of the lifts and fades. */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+  .role-card:hover:not(:disabled),
+  .dialog-item:hover,
+  .role-picker-item:hover { transform: none; }
+}

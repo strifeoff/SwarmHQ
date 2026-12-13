@@ -1,0 +1,115 @@
+package orchestr
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"agentum/internal/agentlog"
+	"agentum/internal/core"
+	"agentum/internal/policy"
+	"agentum/internal/providers/openai"
+)
+
+// budgeted is the core.Provider of a slot: it enforces the token budget,
+// records the tokens_used events, and routes the request through the registry
+// with its fallback and accounting.
+type budgeted struct{ slot *Slot }
+
+// Models asks the provider behind the model reference of the slot. The data
+// policy is checked first: listing models is an outgoing action too.
+func (b *budgeted) Models(ctx context.Context) ([]string, error) {
+	if err := b.slot.proj.checkSlot(b.slot); err != nil {
+		return nil, err
+	}
+	p, _, err := b.slot.proj.provider.Resolve(b.slot.currentModel())
+	if err != nil {
+		return nil, err
+	}
+	return p.Models(ctx)
+}
+
+// Chat requests a whole reply through ChatStream, so buffered requests are
+// accounted like streamed ones.
+func (b *budgeted) Chat(ctx context.Context, model string, messages []core.Message) (string, error) {
+	var acc core.Accumulator
+	if err := b.ChatStream(ctx, model, messages, nil, acc.Add); err != nil {
+		return "", err
+	}
+	reply, err := acc.Message()
+	if err != nil {
+		return "", err
+	}
+	return reply.Content, nil
+}
+
+// ChatStream serves one request of the slot: the budget is checked first, the
+// request goes through the registry, and the tokens are accounted afterwards
+// with a tokens_used event. The model argument is the reference of the slot;
+// a slot has exactly one model, so it is routed by the slot itself.
+func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Message, tools []core.ToolSpec, onEvent func(core.StreamEvent) error) error {
+	s := b.slot
+	// The data policy is checked before every request: a provider the project
+	// forbids never sees the prompt. The same check rides on the context as
+	// the gate for the fallback, so switching to a forbidden model is refused
+	// too, with a policy_denied event naming the slot.
+	if err := s.proj.checkSlot(s); err != nil {
+		return err
+	}
+	ctx = policy.WithFallbackCheck(ctx, s.proj.fallbackCheck(s.role))
+	// The reasoning effort of the role rides the request context: the
+	// provider clients fold it into their wire format.
+	ctx = core.WithReasoning(ctx, s.Reasoning())
+	if spent := s.Spent(); spent >= s.budget {
+		s.journal.Record(s.role, agentlog.KindBudgetExceeded, map[string]string{
+			"spent": fmt.Sprint(spent), "budget": fmt.Sprint(s.budget),
+		})
+		return fmt.Errorf("%w: slot %s spent %d of %d tokens", ErrBudgetExceeded, s.role, spent, s.budget)
+	}
+	if onEvent == nil {
+		onEvent = func(core.StreamEvent) error { return nil }
+	}
+	prompt := core.MessagesTokens(messages)
+	var reply strings.Builder
+	var exact *openai.Usage
+	forward := func(ev core.StreamEvent) error {
+		accumulate(&reply, ev)
+		return onEvent(ev)
+	}
+	err := s.proj.provider.ChatStreamUsage(ctx, s.currentModel(), messages, tools, forward, func(u openai.Usage) { exact = &u })
+	used, completion := prompt, core.EstimateTokens(reply.String())
+	if exact != nil {
+		used, completion = exact.PromptTokens, exact.CompletionTokens
+	}
+	spent := s.addTokens(used + completion)
+	s.journal.Record(s.role, agentlog.KindTokensUsed, map[string]string{
+		"model":      s.currentBinding(),
+		"prompt":     fmt.Sprint(used),
+		"completion": fmt.Sprint(completion),
+		"spent":      fmt.Sprint(spent),
+		"budget":     fmt.Sprint(s.budget),
+	})
+	return err
+}
+
+// accumulate folds the fragments that carry tokens into the reply estimate.
+func accumulate(dst *strings.Builder, ev core.StreamEvent) {
+	switch ev.Kind {
+	case core.EventText:
+		dst.WriteString(ev.Text)
+	case core.EventToolCall:
+		dst.WriteString(ev.Arguments)
+	}
+}
+
+// clip bounds text to n runes and marks the cut with an ellipsis.
+func clip(text string, n int) string {
+	if len(text) <= n {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) > n {
+		runes = runes[:n]
+	}
+	return string(runes) + "…"
+}

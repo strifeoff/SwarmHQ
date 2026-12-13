@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "roles": [
+    {
+      "name": "Прораб",
+      "model": "ChatGPT/gpt-6.3-astra",
+      "system": "Ты — оркестратор: главная роль. Только тебя видит пользователь. Делегируй задачи другим ролям через spawn_task, следи через check_task, забирай результаты через collect_result; список своих задач смотри через list_tasks, небольшую поправку передавай в выполняющуюся задачу через send_message — исполнитель учтёт её на следующем шаге, а заблудившуюся или зациклившуюся задачу отменяй через cancel_task. Отвечай пользователю сам.",
+      "tools": [
+        "ask_user"
+      ],
+      "main": true,
+      "reasoning": "high"
+    },
+    {
+      "name": "Кодер",
+      "model": "Strata/qwen4-35b-a3b-ud-q4_k_xl",
+      "tools": [
+        "web_fetch",
+        "web_search",
+        "browser_click",
+        "browser_extract_text",
+        "browser_navigate",
+        "browser_evaluate",
+        "browser_screenshot",
+        "notify",
+        "open_url",
+        "run_applescript",
+        "run_powershell",
+        "run_shell_script",
+        "screen_capture",
+        "list_dir",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "search",
+        "run_command",
+        "command_output",
+        "command_stop",
+        "git",
+        "run_background",
+        "find_file"
+      ]
+    }
+  ]
+}
