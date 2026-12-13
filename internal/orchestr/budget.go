@@ -7,6 +7,7 @@ import (
 
 	"agentum/internal/agentlog"
 	"agentum/internal/core"
+	"agentum/internal/mesh"
 	"agentum/internal/policy"
 	"agentum/internal/providers/openai"
 )
@@ -53,10 +54,21 @@ func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Mes
 	// forbids never sees the prompt. The same check rides on the context as
 	// the gate for the fallback, so switching to a forbidden model is refused
 	// too, with a policy_denied event naming the slot.
-	if err := s.proj.checkSlot(s); err != nil {
+	target, child := s.requestTarget()
+	messages = s.routingMessages(messages)
+	tools = s.toolsFor(target, tools)
+	if err := s.proj.checkTarget(s.role, target, child); err != nil {
 		return err
 	}
-	ctx = policy.WithFallbackCheck(ctx, s.proj.fallbackCheck(s.role))
+	ctx = policy.WithFallbackCheck(ctx, func(info policy.ProviderInfo) error {
+		if err := s.proj.checkPolicy(s.role, info); err != nil {
+			return err
+		}
+		if child != nil || s.proj.rules().Enabled {
+			return fmt.Errorf("резервного исполнителя выбирает Прораб")
+		}
+		return nil
+	})
 	// The reasoning effort of the role rides the request context: the
 	// provider clients fold it into their wire format.
 	ctx = core.WithReasoning(ctx, s.Reasoning())
@@ -73,17 +85,29 @@ func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Mes
 	var reply strings.Builder
 	var exact *openai.Usage
 	forward := func(ev core.StreamEvent) error {
+		if strings.HasPrefix(target, mesh.Prefix) && ev.Kind == core.EventToolCall && ev.Name != "" {
+			allowed := false
+			for _, spec := range tools {
+				if spec.Function.Name == ev.Name {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				return fmt.Errorf("сетевая модель запросила недоступный инструмент %q", ev.Name)
+			}
+		}
 		accumulate(&reply, ev)
 		return onEvent(ev)
 	}
-	err := s.proj.provider.ChatStreamUsage(ctx, s.currentModel(), messages, tools, forward, func(u openai.Usage) { exact = &u })
+	err := s.proj.provider.ChatStreamUsage(ctx, target, messages, tools, forward, func(u openai.Usage) { exact = &u })
 	used, completion := prompt, core.EstimateTokens(reply.String())
 	if exact != nil {
 		used, completion = exact.PromptTokens, exact.CompletionTokens
 	}
 	spent := s.addTokens(used + completion)
 	s.journal.Record(s.role, agentlog.KindTokensUsed, map[string]string{
-		"model":      s.currentBinding(),
+		"model":      target,
 		"prompt":     fmt.Sprint(used),
 		"completion": fmt.Sprint(completion),
 		"spent":      fmt.Sprint(spent),

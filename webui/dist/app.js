@@ -608,7 +608,7 @@ function drawerBody(kind, data) {
       // The orchestrator delegates through a tool call; everything else is a
       // question the user typed, in the interface or in the terminal.
       const from = data.source === "model" ? "от оркестратора" : "от вас";
-      return from + (data.task ? " · " + data.task : "") + (data.prompt ? " · " + data.prompt : "");
+      return from + (data.model ? " · " + data.model : "") + (data.task ? " · " + data.task : "") + (data.prompt ? " · " + data.prompt : "");
     }
     case "task_done":
       return (data.task ? data.task + " · " : "") + (data.result || "готово");
@@ -668,6 +668,7 @@ async function openRoleModel(name) {
   try {
     const data = await api("/api/providers");
     providers = data.providers || [];
+    await addNetworkProvider(providers);
     providersCache = providers;
   } catch (_) {
     // The form still works with the models already known to the page.
@@ -784,7 +785,9 @@ async function fetchProviderModels() {
   status.textContent = "спрашиваю сервер…";
   try {
     let names = [];
-    if (cfg.auth === "chatgpt") {
+    if (cfg.network) {
+      names = networkModels(await api("/api/network"));
+    } else if (cfg.auth === "chatgpt") {
       // The subscription provider has no endpoint of its own: the catalog
       // comes from the subscription backend behind the local server.
       const data = await api("/api/chatgpt/models", { method: "POST", body: {} });
@@ -1433,6 +1436,7 @@ function providerToJSON(cfg) {
 // visible and the notifications tab loads its config.
 const SETTINGS_TITLES = {
   form: "Провайдеры и модели",
+  network: "Вычислительная сеть",
   roles: "Роли",
   notify: "Уведомления",
   appearance: "Оформление",
@@ -1456,6 +1460,7 @@ async function loadSettingsPathHint() {
 // from the state name.
 const SETTINGS_TABS = [
   ["form", "tab-providers", "pane-form"],
+  ["network", "tab-network", "pane-network"],
   ["roles", "tab-roles", "pane-roles"],
   ["notify", "tab-notify", "pane-notify"],
   ["appearance", "tab-appearance", "pane-appearance"],
@@ -1471,6 +1476,9 @@ function syncTabs() {
   if (settingsTab === "json") loadSettingsText();
   if (settingsTab === "roles") renderRolesList();
   if (settingsTab === "notify") loadNotifyConfig();
+  el("settings-save-apply").classList.toggle("hidden", settingsTab === "network");
+  if (settingsTab === "network") openNetwork();
+  else stopNetworkView();
   if (settingsTab === "appearance") loadAppearanceConfig();
 }
 
@@ -2266,12 +2274,14 @@ function renderModelChips(box, cfg) {
 
 // closeSettings hides the dialog and gives the composer the focus back.
 function closeSettings() {
+  stopNetworkView();
   el("settings-modal").classList.add("hidden");
   el("prompt").focus();
 }
 
 // saveSettings saves the active tab: the form state or the JSON text.
 async function saveSettings(restart) {
+  if (settingsTab === "network") return saveNetwork(false);
   const status = el("settings-modal-status");
   status.textContent = restart ? "сохраняю и перезапускаю…" : "сохраняю…";
   try {
@@ -3249,6 +3259,7 @@ function init() {
   // listener passed straight through would set the active tab to the event.
   el("settings-open").addEventListener("click", () => openSettings());
   el("tab-providers").addEventListener("click", () => { settingsTab = "form"; syncTabs(); });
+  el("tab-network").addEventListener("click", () => { settingsTab = "network"; syncTabs(); });
   el("tab-roles").addEventListener("click", () => { settingsTab = "roles"; syncTabs(); });
   el("tab-notify").addEventListener("click", () => { settingsTab = "notify"; syncTabs(); });
   el("tab-appearance").addEventListener("click", () => { settingsTab = "appearance"; syncTabs(); });

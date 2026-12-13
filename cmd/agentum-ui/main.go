@@ -29,9 +29,11 @@ import (
 	"agentum/internal/folderpick"
 	"agentum/internal/keystore"
 	"agentum/internal/modelstat"
+	"agentum/internal/network"
 	"agentum/internal/notify"
 	"agentum/internal/orchestr"
 	"agentum/internal/permissions"
+	"agentum/internal/policy"
 	"agentum/internal/projects"
 	"agentum/internal/providers"
 	"agentum/internal/providers/resolver"
@@ -166,10 +168,16 @@ func run(ctx context.Context, out io.Writer, opts options) error {
 	if qwenStore != nil {
 		registryOpts = append(registryOpts, providers.WithQwenAuth(qwenStore))
 	}
-	registry, err := providers.NewRegistry(settings, registryOpts...)
+	baseRegistry, err := providers.NewRegistry(settings, registryOpts...)
 	if err != nil {
 		return fmt.Errorf("настройки: %w", err)
 	}
+	var readKey func(string) string
+	if keys != nil {
+		readKey = keys.Get
+	}
+	registry := network.New(state.Dir(keysRoot, state.ContourStable), settings, baseRegistry, readKey)
+	defer registry.Close()
 	// The model health checker probes the configured providers in the
 	// background, so the role cards can show whether each model server is
 	// online, steady, or offline without any request waiting for the network.
@@ -325,7 +333,24 @@ func run(ctx context.Context, out io.Writer, opts options) error {
 	// refers to, so the callback can save the finished slot's history without
 	// the compile-time cycle of a closure over its own declaration.
 	var project *orchestr.Project
+	var effective *policy.Effective
+	if opts.project != "" {
+		data, readErr := os.ReadFile(opts.project)
+		if readErr != nil {
+			return readErr
+		}
+		spec, parseErr := orchestr.ParseSpec(data)
+		if parseErr != nil {
+			return parseErr
+		}
+		infos := append(registry.ProviderInfos(), policy.ProviderInfo{Name: "Network"})
+		effective, err = spec.DataPolicy.Resolve(infos)
+		if err != nil {
+			return err
+		}
+	}
 	project, err = orchestr.NewProject(orchestr.Options{
+		Network: registry, Policy: effective,
 		Slots: slots, Provider: registry, Pool: pool, Journal: journal,
 		NewSlotTools: tools.Tools(),
 		// The session of the finished slot is persisted here, on its own
@@ -356,7 +381,7 @@ func run(ctx context.Context, out io.Writer, opts options) error {
 	cleanup := func() {}
 	var server *uiserver.Server
 	server, err = uiserver.New(uiserver.Options{
-		Project: project, Journal: journal, Usage: registry.Tracker(), Confirm: confirmer,
+		Network: registry, Project: project, Journal: journal, Usage: registry.Tracker(), Confirm: confirmer,
 		ApproveGate: approveGate,
 		Endpoint:    registry.DefaultEndpoint(), Workspace: wsRoot, Run: runName(opts),
 		Version: version, Commit: commit, Contour: opts.contour,

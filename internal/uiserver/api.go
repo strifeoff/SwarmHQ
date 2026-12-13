@@ -54,6 +54,7 @@ type slotView struct {
 
 // taskView is one task of the project as the interface shows it.
 type taskView struct {
+	Model    string `json:"model,omitempty"`
 	ID       string `json:"id"`
 	Role     string `json:"role"`
 	Source   string `json:"source"`
@@ -97,6 +98,7 @@ func (s *Server) handleSlots(w http.ResponseWriter, _ *http.Request) {
 	}
 	for _, task := range tasks {
 		out.Tasks = append(out.Tasks, taskView{
+			Model:    task.Model,
 			ID:       task.ID,
 			Role:     task.Role,
 			Source:   task.Source,
@@ -142,6 +144,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, _ *http.Request) {
 // staticFiles gives the content type of the files the front end is made of.
 var staticFiles = map[string]string{
 	"index.html": "text/html; charset=utf-8",
+	"network.js": "text/javascript; charset=utf-8",
 	"app.js":     "text/javascript; charset=utf-8",
 	"style.css":  "text/css; charset=utf-8",
 }

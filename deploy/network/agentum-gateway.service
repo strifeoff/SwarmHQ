@@ -1,0 +1,25 @@
+[Unit]
+Description=Agentum model gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agentum
+Group=agentum
+StateDirectory=agentum
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/agentum
+EnvironmentFile=-/etc/agentum/gateway.env
+ExecStart=/usr/local/bin/agentum-gateway -state /var/lib/agentum -foreman=${AGENTUM_FOREMAN}
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/agentum
+
+[Install]
+WantedBy=multi-user.target

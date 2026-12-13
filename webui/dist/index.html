@@ -107,6 +107,7 @@
         </div>
         <nav class="set-nav" aria-label="разделы настроек">
           <button id="tab-providers" type="button" class="set-nav-item active">Провайдеры и модели</button>
+          <button id="tab-network" type="button" class="set-nav-item">Вычислительная сеть</button>
           <button id="tab-roles" type="button" class="set-nav-item">Роли</button>
           <button id="tab-notify" type="button" class="set-nav-item">Уведомления</button>
           <button id="tab-appearance" type="button" class="set-nav-item">Оформление</button>
@@ -129,6 +130,77 @@
             <div id="providers" class="list"></div>
             <button id="provider-add" type="button" class="set-add">＋ Добавить провайдера</button>
             <div id="provider-status" class="muted"></div>
+          </div>
+          <div id="pane-network" class="hidden">
+            <div class="net-info"><span id="net-status" role="status">Загрузка…</span><button class="ghost hidden" id="net-pause" type="button">Приостановить</button></div>
+            <div id="net-problem" role="alert"></div>
+            <div class="net-section">
+              <label class="field"><span class="field-label">Режим работы</span>
+                <select id="net-mode">
+                  <option value="local">Локальный · сеть выключена</option>
+                  <option value="client">Клиент · использовать чужие модели</option>
+                  <option value="node">Узел · предоставлять модели</option>
+                  <option value="mixed">Смешанный · получать и предоставлять</option>
+                </select>
+              </label>
+              <p id="net-intro" class="muted set-help">В локальном режиме Agentum не связывается с Gateway. Настроенные в приложении провайдеры по-прежнему доступны напрямую.</p>
+              <div id="net-connection" class="hidden">
+                <label class="field"><span class="field-label">Адрес Gateway без /v1</span><input id="net-url" type="url" autocomplete="off" placeholder="адрес сервера HTTPS"></label>
+                <div class="net-grid">
+                  <label id="net-client-field" class="field"><span class="field-label">Ключ клиента</span><input id="net-client-key" type="password" autocomplete="new-password"></label>
+                  <label id="net-node-field" class="field"><span class="field-label">Ключ узла</span><input id="net-node-key" type="password" autocomplete="new-password"></label>
+                </div>
+                <p class="net-warning">Текст и вложения видят сервер и владелец выбранного узла. Используйте доверенную группу. Сетевые ключи сохраняются на этом ПК.</p>
+                <button type="button" class="ghost" id="net-test">Проверить соединение</button>
+              </div>
+            </div>
+            <div id="net-host" class="net-section hidden">
+              <h3>Мои ресурсы</h3>
+              <div class="net-grid">
+                <label class="field"><span class="field-label">Имя устройства</span><input id="net-device" maxlength="64"></label>
+                <label class="field"><span class="field-label">Одновременных запросов</span><input id="net-limit" type="number" min="1" max="16"></label>
+              </div>
+              <label><input id="net-first" type="checkbox"> Приоритет моих запросов</label>
+              <p class="muted set-help">Выберите только те модели, которыми готовы делиться. В Strata отключите инструменты для приложений на этом компьютере. Сохраните локальный адрес провайдера и перезапустите Agentum перед поиском.</p>
+              <button type="button" class="ghost" id="net-discover">Найти локальные модели</button>
+              <div class="muted" id="net-found"></div>
+              <div id="net-shares"></div>
+              <div id="net-metrics" class="muted"></div>
+            </div>
+            <div id="net-client" class="hidden">
+              <div class="net-section">
+                <h3>Доступные узлы</h3>
+                <div id="net-nodes"></div>
+                <p class="muted set-help">Удерживайте карточку роли в чате, выберите провайдера Network и нужную модель. Так же можно выбрать модель Прораба. При ручной смене модели она получит историю роли.</p>
+                <label><input id="net-roleTools" type="checkbox"> Разрешить сетевым моделям использовать инструменты роли на моём ПК</label>
+                <p class="muted set-help">По умолчанию доступны только команды управления задачами Прораба. Включайте инструменты роли только для доверенных узлов.</p>
+              </div>
+              <div class="net-section">
+                <h3>Прораб</h3>
+                <label><input id="net-enabled" type="checkbox"> Разрешить Прорабу выбирать исполнителей</label>
+                <div id="net-rules">
+                  <div class="net-grid">
+                    <label><input id="net-autoModel" type="checkbox"> Выбор модели</label>
+                    <label><input id="net-autoNode" type="checkbox"> Выбор узла</label>
+                    <label><input id="net-parallel" type="checkbox"> Параллельные задачи</label>
+                    <label><input id="net-reassign" type="checkbox"> Переназначение при сбое</label>
+                    <label><input id="net-verify" type="checkbox"> Попросить перепроверку</label>
+                  </div>
+                  <div class="net-grid">
+                    <label class="field"><span class="field-label">Максимум задач</span><input id="net-max" type="number" min="1" max="16"></label>
+                    <label class="field"><span class="field-label">Приоритет выбора</span>
+                      <select id="net-preference"><option>баланс</option><option>скорость</option><option>качество</option><option>стоимость</option></select>
+                    </label>
+                  </div>
+                  <p class="muted set-help">Отметьте роли, для которых Прораб не должен менять выбранную в чате модель и узел.</p>
+                  <div id="net-pins"></div>
+                </div>
+              </div>
+              <div class="net-section">
+                <h3>Назначения Прораба</h3>
+                <div id="net-tasks"></div>
+              </div>
+            </div>
           </div>
           <div id="pane-roles" class="hidden">
             <p class="muted set-help">Роли живут в двух местах: <b>команда текущего чата</b> — у каждого чата она своя (сохраняются вместе с выбранными моделями, переключаются вместе с чатом) и лежит в roles.json; <b>библиотека</b> — каталог всех созданных ролей, откуда роль можно добавить в любой чат или удалить совсем. Здесь роли чата видны списком; создаются и редактируются кнопкой «+» на панели ролей.</p>
@@ -307,5 +379,6 @@
 <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
 
 <script src="/app.js"></script>
+<script src="/network.js"></script>
 </body>
 </html>

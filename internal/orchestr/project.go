@@ -44,6 +44,7 @@ type usageReporter interface {
 
 // Options builds one Project.
 type Options struct {
+	Network Network
 	// Slots are the slot specifications, in order.
 	Slots []SlotSpec
 	// Provider serves the requests of every slot; required.
@@ -70,6 +71,7 @@ type Options struct {
 
 // Project owns the slots of one run. It is safe for concurrent use.
 type Project struct {
+	network      Network
 	journal      *agentlog.Journal
 	provider     ProviderResolver
 	policy       *policy.Effective
@@ -104,6 +106,7 @@ func NewProject(opts Options) (*Project, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Project{
+		network:      opts.Network,
 		journal:      journal,
 		provider:     opts.Provider,
 		policy:       opts.Policy,
@@ -229,6 +232,13 @@ func (p *Project) fillTools(slot *Slot, spec SlotSpec) error {
 		}
 	}
 	if spec.Role == OrchestratorRole || spec.Main {
+		if p.network != nil {
+			for _, name := range []string{"list_nodes", "list_models", "get_node_status", "get_model_capabilities", "reassign_task"} {
+				if err := tools.Register(catalogTool{p, name}); err != nil {
+					return err
+				}
+			}
+		}
 		for _, tool := range []core.Tool{spawnTaskTool{p}, checkTaskTool{p}, collectResultTool{p}, listTasksTool{p}, cancelTaskTool{p}, sendMessageTool{p}} {
 			if err := tools.Register(tool); err != nil {
 				return fmt.Errorf("orchestr: slot %q: %w", spec.Role, err)

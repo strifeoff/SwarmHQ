@@ -1,0 +1,8 @@
+/build/network-tools/
+/build/network-dist/
+/Agentum-Windows/
+.agentum/
+.agentum-*/
+secrets.env
+.gateway/
+.toolchain/
