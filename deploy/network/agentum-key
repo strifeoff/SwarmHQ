@@ -1,0 +1,13 @@
+#!/bin/sh
+# Use the same state and environment as agentum-gateway.service.
+set -eu
+if [ "$#" -ne 4 ]; then
+    echo "Usage: agentum-key GROUP node|client issue|revoke ID" >&2
+    exit 2
+fi
+case "$3" in issue|revoke) ;; *) echo "Use issue or revoke" >&2; exit 2 ;; esac
+umask 077
+set -a
+. /etc/agentum/gateway.env
+set +a
+exec /usr/local/bin/agentum-gateway -state /var/lib/agentum -group "$1" -kind "$2" "-$3" "$4"

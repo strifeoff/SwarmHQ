@@ -1,0 +1,11 @@
+# Change the hostname to your VPS domain before enabling this site.
+ai.example.com {
+    @agentum path /health /v1/models /v1/chat/completions /api/nodes /api/usage /api/node/*
+    handle @agentum {
+        request_body {
+            max_size 8MiB
+        }
+        reverse_proxy 127.0.0.1:8787
+    }
+    respond 404
+}

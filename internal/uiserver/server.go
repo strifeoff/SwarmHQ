@@ -27,6 +27,7 @@ import (
 	"agentum/internal/core"
 	"agentum/internal/keystore"
 	"agentum/internal/modelstat"
+	"agentum/internal/network"
 	"agentum/internal/notify"
 	"agentum/internal/orchestr"
 	"agentum/internal/permissions"
@@ -64,6 +65,7 @@ type Confirmer interface {
 
 // Options builds a Server.
 type Options struct {
+	Network *network.Manager
 	// Project is the running project the interface drives; required.
 	Project *orchestr.Project
 	// Journal is the event source of /api/events; nil uses the project one.
@@ -151,6 +153,7 @@ type Options struct {
 
 // Server is the HTTP front end of one running project. Use Handler to serve it.
 type Server struct {
+	network *network.Manager
 	project *orchestr.Project
 	journal *agentlog.Journal
 	usage   *usage.Tracker
@@ -219,6 +222,7 @@ func New(opts Options) (*Server, error) {
 		token = generated
 	}
 	s := &Server{
+		network:        opts.Network,
 		project:        opts.Project,
 		journal:        journal,
 		usage:          opts.Usage,
@@ -281,6 +285,12 @@ func (s *Server) Token() string { return s.token }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/info", s.handleInfo)
+	if s.network != nil {
+		mux.HandleFunc("GET /api/network", s.networkState)
+		mux.HandleFunc("POST /api/network", s.networkSave)
+		mux.HandleFunc("POST /api/network/test", s.networkSave)
+		mux.HandleFunc("GET /api/network/discover", s.networkDiscover)
+	}
 	mux.HandleFunc("GET /api/slots", s.handleSlots)
 	mux.HandleFunc("POST /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/spawn", s.handleSpawn)

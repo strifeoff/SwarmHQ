@@ -5,6 +5,7 @@ go 1.25.0
 require (
 	github.com/chromedp/chromedp v0.24.6
 	github.com/ebitengine/purego v0.11.3
+	github.com/lib/pq v1.10.9
 	github.com/mark3labs/mcp-go v0.48.0
 	github.com/pkg/sftp v1.13.9
 	golang.org/x/crypto v0.31.0

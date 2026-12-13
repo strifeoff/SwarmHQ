@@ -32,8 +32,8 @@ func (spawnTaskTool) Description() string {
 	return "Делегировать задачу слоту и сразу получить её идентификатор. Аргументы: role — роль слота, prompt — текст задачи, policy — необязательная политика данных, которая не может быть шире политики проекта."
 }
 
-func (spawnTaskTool) Parameters() map[string]any {
-	return map[string]any{
+func (t spawnTaskTool) Parameters() map[string]any {
+	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"role":   map[string]any{"type": "string", "description": "роль слота-исполнителя"},
@@ -42,13 +42,21 @@ func (spawnTaskTool) Parameters() map[string]any {
 		},
 		"required": []string{"role", "prompt"},
 	}
+	if t.proj != nil && t.proj.rules().Enabled {
+		props := schema["properties"].(map[string]any)
+		props["node"] = map[string]any{"type": "string", "description": "ID вычислительного узла из list_nodes"}
+		props["model"] = map[string]any{"type": "string", "description": "ID модели (провайдер/модель) из list_models"}
+	}
+	return schema
 }
 
-func (t spawnTaskTool) Run(_ context.Context, args json.RawMessage) (string, error) {
+func (t spawnTaskTool) Run(ctx context.Context, args json.RawMessage) (string, error) {
 	var input struct {
 		Role   string          `json:"role"`
 		Prompt string          `json:"prompt"`
 		Policy json.RawMessage `json:"policy,omitempty"`
+		Node   string          `json:"node"`
+		Model  string          `json:"model"`
 	}
 	if err := decodeArgs(args, &input); err != nil {
 		return "", err
@@ -58,12 +66,12 @@ func (t spawnTaskTool) Run(_ context.Context, args json.RawMessage) (string, err
 	}
 	// A worker inherits the policy of the project; a policy handed with the
 	// task may narrow it, but never widen it.
-	if len(strings.TrimSpace(string(input.Policy))) > 0 {
-		var child policy.DataPolicy
+	var child *policy.DataPolicy
+	if len(strings.TrimSpace(string(input.Policy))) > 0 && string(input.Policy) != "null" {
 		if err := json.Unmarshal(input.Policy, &child); err != nil {
 			return "", fmt.Errorf("политика не разобрана: %w", err)
 		}
-		if err := t.proj.checkDelegatedPolicy(&child); err != nil {
+		if err := t.proj.checkDelegatedPolicy(child); err != nil {
 			t.proj.journal.Record(input.Role, agentlog.KindPolicyDenied, map[string]string{
 				"tool_or_provider": "spawn_task",
 				"reason":           err.Error(),
@@ -71,7 +79,7 @@ func (t spawnTaskTool) Run(_ context.Context, args json.RawMessage) (string, err
 			return "", err
 		}
 	}
-	task, err := t.proj.Spawn(input.Role, input.Prompt, sourceModel)
+	task, err := t.proj.delegate(ctx, input.Role, input.Prompt, input.Node, input.Model, child)
 	if err != nil {
 		return "", err
 	}
@@ -160,7 +168,11 @@ func (t collectResultTool) Run(ctx context.Context, args json.RawMessage) (strin
 	case StateDone:
 		// The result of a worker passes the same data policy checks as any
 		// other answer before it reaches the orchestrator.
-		if slot, ok := t.proj.Slot(task.Role); ok {
+		if task.Model != "" {
+			if err := t.proj.checkTarget(task.Role, task.Model, task.child); err != nil {
+				return "", err
+			}
+		} else if slot, ok := t.proj.Slot(task.Role); ok {
 			if err := t.proj.checkSlot(slot); err != nil {
 				return "", err
 			}

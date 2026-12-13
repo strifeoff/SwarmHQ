@@ -16,20 +16,21 @@ var errSlotRetired = errors.New("orchestr: слот удалён из соста
 // Slot is one independent participant of the project: its own session, its
 // own tools, its own goroutine, and its own token budget.
 type Slot struct {
-	proj      *Project
-	role      string
-	spec      SlotSpec
-	pending   bool   // the tools are built on the first task
-	model     string // the reference as configured, like "lan/qwen3"
-	binding   string // the concrete model ID the reference resolves to
-	reasoning string // the reasoning effort the slot asks of its model
-	budget    int
-	workspace WorkspaceSpec
-	tools     *core.ToolRegistry
-	provider  core.Provider
-	session   *core.Session
-	journal   *agentlog.Journal
-	queue     chan *Task
+	proj          *Project
+	role          string
+	spec          SlotSpec
+	pending       bool   // the tools are built on the first task
+	model         string // the reference as configured, like "lan/qwen3"
+	binding       string // the concrete model ID the reference resolves to
+	reasoning     string // the reasoning effort the slot asks of its model
+	budget        int
+	workspace     WorkspaceSpec
+	tools         *core.ToolRegistry
+	provider      core.Provider
+	session       *core.Session
+	activeSession *core.Session
+	journal       *agentlog.Journal
+	queue         chan *Task
 
 	// done is closed when the team of the project no longer has this slot, so
 	// the goroutine of the slot returns; doneOnce guards the single close.
@@ -124,16 +125,23 @@ func (s *Slot) execute(task *Task) {
 	}
 	s.mu.Lock()
 	s.current = task
+	session := s.session
+	if task.isolated {
+		session = core.NewSession(s.provider, task.Model).SetSystem(s.spec.System).SetTools(s.tools).SetObserver(s.observe)
+	}
+	s.activeSession = session
 	s.artifacts = nil
 	s.mu.Unlock()
+	ref, _ := s.requestTarget()
 	s.journal.Record(s.role, agentlog.KindTurnStart, map[string]string{
-		"task": task.ID, "model": s.currentBinding(), "prompt": clip(task.Prompt, 200),
+		"task": task.ID, "model": ref, "prompt": clip(task.Prompt, 200),
 	})
-	reply, err := s.session.Run(task.ctx, task.Prompt)
+	reply, err := session.Run(task.ctx, task.Prompt)
 	s.mu.Lock()
 	s.current = nil
 	// Messages of the finished task never reach the next one.
-	s.session.ClearInbox()
+	session.ClearInbox()
+	s.activeSession = nil
 	paths := append([]string(nil), s.artifacts...)
 	s.mu.Unlock()
 	task.attachArtifacts(paths)
@@ -323,11 +331,12 @@ func (s *Slot) recordArtifact(path string) {
 // Safe from another goroutine: the inbox of the session is guarded on its own,
 // and clearing it after a task happens under the same lock, so a message can
 // never leak into the next task.
-func (s *Slot) inject(message string) bool {
+func (s *Slot) inject(message string) bool { return s.injectTask(nil, message) }
+func (s *Slot) injectTask(task *Task, message string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.current == nil {
+	if s.current == nil || s.activeSession == nil || (task != nil && task != s.current) {
 		return false
 	}
-	return s.session.Inject(message)
+	return s.activeSession.Inject(message)
 }

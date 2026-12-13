@@ -33,13 +33,26 @@ func (c *Client) ChatStreamUsage(ctx context.Context, model string, messages []c
 	if onEvent == nil {
 		return errors.New("openai: ChatStream requires an event callback")
 	}
+	return c.Generate(ctx, model, messages, tools, Sampling{}, onEvent, onUsage)
+}
+
+// Sampling is the subset of optional generation parameters forwarded by a node.
+type Sampling struct {
+	Temperature         *float64 `json:"temperature,omitempty"`
+	TopP                *float64 `json:"top_p,omitempty"`
+	MaxTokens           int      `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int      `json:"max_completion_tokens,omitempty"`
+}
+
+func (c *Client) Generate(ctx context.Context, model string, messages []core.Message, tools []core.ToolSpec, sampling Sampling, onEvent func(core.StreamEvent) error, onUsage func(Usage)) error {
 	input := struct {
+		Sampling
 		Model           string          `json:"model"`
 		Messages        []core.Message  `json:"messages"`
 		Tools           []core.ToolSpec `json:"tools,omitempty"`
 		Stream          bool            `json:"stream"`
 		ReasoningEffort string          `json:"reasoning_effort,omitempty"`
-	}{model, messages, tools, true, core.Reasoning(ctx)}
+	}{sampling, model, messages, tools, true, core.Reasoning(ctx)}
 	resp, err := c.do(ctx, http.MethodPost, "/chat/completions", input, c.stream)
 	if err != nil {
 		return err
@@ -217,15 +230,17 @@ func completeOnce(resp *http.Response, onEvent func(core.StreamEvent) error, onU
 	if err := json.Unmarshal(b, &result); err != nil {
 		return fmt.Errorf("openai: decode /chat/completions: %w", err)
 	}
-	if len(result.Choices) == 0 || result.Choices[0].Message.Content == nil {
+	if len(result.Choices) == 0 || (result.Choices[0].Message.Content == nil && len(result.Choices[0].Message.ToolCalls) == 0) {
 		return errors.New("openai: missing chat completion content")
 	}
 	if result.Usage != nil && onUsage != nil {
 		onUsage(Usage{PromptTokens: result.Usage.PromptTokens, CompletionTokens: result.Usage.CompletionTokens})
 	}
 	message := result.Choices[0].Message
-	if err := onEvent(core.StreamEvent{Kind: core.EventText, Text: *message.Content}); err != nil {
-		return err
+	if message.Content != nil {
+		if err := onEvent(core.StreamEvent{Kind: core.EventText, Text: *message.Content}); err != nil {
+			return err
+		}
 	}
 	for i, call := range message.ToolCalls {
 		event := core.StreamEvent{Kind: core.EventToolCall, Index: i, ID: call.ID, Name: call.Name, Arguments: string(call.Arguments)}

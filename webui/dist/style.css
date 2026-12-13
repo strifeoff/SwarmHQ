@@ -640,6 +640,28 @@ button.primary:active { filter: brightness(.95); }
 .set-close:hover { color: var(--text); border-color: var(--line); }
 .set-pane-body { padding: 12px 14px; overflow-y: auto; max-height: 62vh; display: flex; flex-direction: column; gap: 10px; }
 .set-help { margin: 0; font-size: 12px; }
+#pane-network { overflow-wrap: anywhere; }
+#pane-network .hidden { display: none; }
+#pane-network label { cursor: pointer; min-width: 0; }
+#pane-network input:not([type="checkbox"]), #pane-network select { width: 100%; min-width: 0; }
+#pane-network input[type="checkbox"] { accent-color: var(--accent); margin: 0 6px 0 0; vertical-align: middle; }
+#pane-network .field, #net-connection { margin-top: 8px; }
+.net-info, .net-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.net-info { padding: 10px 12px; border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; }
+#net-status::before { content: "●"; color: var(--accent); margin-right: 8px; }
+.net-good { color: var(--ok); }
+.net-warning { font-size: 12px; color: var(--warn); }
+#net-problem { color: var(--bad); padding-top: 4px; }
+.net-section { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.net-section h3 { margin: 0 0 9px; font-size: 13px; }
+.net-section .set-help { margin: 9px 0; }
+.net-grid:not(.hidden) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,205px),1fr)); gap: 8px 14px; margin: 8px 0; }
+.net-share { background: var(--panel-2); border: 1px solid var(--line); padding: 9px; border-radius: 6px; margin: 8px 0; }
+.net-check { display: block; padding: 3px 0; }
+.net-row { font-size: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.net-row > span { flex-shrink: 0; max-width: 45%; text-align: right; }
+#net-metrics, #net-found { margin-top: 7px; font-size: 12px; }
+#settings-save-apply.hidden, #net-pause.hidden { display:none; }
 .notify-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 
 /* The notification rows: the toggle on the left, the name with its gray hint

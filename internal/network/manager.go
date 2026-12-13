@@ -1,0 +1,419 @@
+// Package network embeds an opt-in model node and a network provider in the desktop app.
+package network
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"agentum/internal/core"
+	"agentum/internal/mesh"
+	"agentum/internal/orchestr"
+	"agentum/internal/policy"
+	"agentum/internal/providers"
+	"agentum/internal/providers/openai"
+	"agentum/internal/providers/resolver"
+	"agentum/internal/providers/usage"
+)
+
+type Config struct {
+	Mode       string           `json:"mode"`
+	URL        string           `json:"url"`
+	ClientKey  string           `json:"clientKey,omitempty"`
+	NodeKey    string           `json:"nodeKey,omitempty"`
+	Device     string           `json:"device"`
+	Limit      int              `json:"limit"`
+	LocalFirst bool             `json:"localFirst"`
+	Paused     bool             `json:"paused"`
+	Shares     []mesh.Model     `json:"shares"`
+	Routing    orchestr.Routing `json:"routing"`
+}
+
+func (c Config) Client() bool  { return c.Mode == "client" || c.Mode == "mixed" }
+func (c Config) Hosting() bool { return c.Mode == "node" || c.Mode == "mixed" }
+
+type saved struct {
+	Config
+	Bindings map[string]string `json:"bindings"`
+}
+type State struct {
+	Config      Config      `json:"config"`
+	HasClient   bool        `json:"hasClient"`
+	HasNode     bool        `json:"hasNode"`
+	Status      string      `json:"status"`
+	Error       string      `json:"error,omitempty"`
+	Self        mesh.Node   `json:"self"`
+	Nodes       []mesh.Node `json:"nodes"`
+	ClientError string      `json:"clientError,omitempty"`
+}
+type Manager struct {
+	*providers.Registry
+	file               string
+	settings           *resolver.Settings
+	key                func(string) string
+	life               sync.Mutex
+	mu                 sync.RWMutex
+	conf               saved
+	status, diagnostic string
+	self               mesh.Node
+	remote             *usage.Middleware
+	lifetime           context.Context
+	cancel             context.CancelFunc
+	wg                 sync.WaitGroup
+	local              atomic.Int32
+}
+
+func New(dir string, s *resolver.Settings, r *providers.Registry, key func(string) string) *Manager {
+	m := &Manager{file: filepath.Join(dir, "network.json"), settings: s, Registry: r, key: key}
+	hostname, _ := os.Hostname()
+	m.conf.Config = Config{Mode: "local", Device: hostname, Limit: 1, LocalFirst: true, Routing: orchestr.Routing{AutoNode: true, AutoModel: true, Parallel: true, Max: 4, Reassign: true, Preference: "баланс"}}
+	m.status = "Локальный режим"
+	var cfg saved
+	data, err := os.ReadFile(m.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return m
+	}
+	if err != nil || json.Unmarshal(data, &cfg) != nil {
+		m.diagnostic = "Не удалось прочитать network.json. Сеть отключена"
+		return m
+	}
+	if err = m.validate(&cfg, false); err != nil {
+		m.diagnostic = err.Error()
+		cfg.Mode = "local"
+		m.conf = cfg
+		return m
+	}
+	m.start(cfg)
+	return m
+}
+func (m *Manager) snapshot() saved { m.mu.RLock(); defer m.mu.RUnlock(); return m.conf }
+func (m *Manager) Rules() orchestr.Routing {
+	cfg := m.snapshot()
+	rules := cfg.Routing
+	rules.Enabled = rules.Enabled && cfg.Client()
+	return rules
+}
+func (m *Manager) LocalModels() []string {
+	var models []string
+	for _, p := range m.settings.Providers() {
+		if !localProvider(p) || p.Name == "Network" {
+			continue
+		}
+		for _, id := range p.Models {
+			models = append(models, p.Name+"/"+id)
+		}
+	}
+	return models
+}
+func loopback(host string) bool { return host == "localhost" || net.ParseIP(host).IsLoopback() }
+func localProvider(p resolver.ProviderConfig) bool {
+	u, err := url.Parse(p.Endpoint)
+	return err == nil && p.Auth == "" && u.User == nil && loopback(u.Hostname()) && (u.Scheme == "http" || u.Scheme == "https") && !strings.Contains(p.Name, "/") && (strings.TrimRight(u.Path, "/") == "" || strings.TrimRight(u.Path, "/") == "/v1")
+}
+func (m *Manager) source(ref string) (resolver.ProviderConfig, error) {
+	b, err := m.settings.Resolve(ref)
+	if err != nil || b.Provider.Name+"/"+b.Model != ref || !localProvider(b.Provider) || b.Provider.Name == "Network" {
+		return resolver.ProviderConfig{}, fmt.Errorf("можно передавать только модели локального API на этом ПК (%s)", ref)
+	}
+	return b.Provider, nil
+}
+func (m *Manager) localClient(p resolver.ProviderConfig) (*openai.Client, error) {
+	return openai.New(openai.Config{Endpoint: p.Endpoint, APIKeyEnv: p.APIKeyEnv, APIKeyFunc: func() string {
+		if m.key != nil {
+			return m.key(p.Name)
+		}
+		return ""
+	}})
+}
+func (m *Manager) Discover(ctx context.Context) ([]mesh.Model, []string) {
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var out []mesh.Model
+	var notes []string
+	for _, p := range m.settings.Providers() {
+		if !localProvider(p) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cl, err := m.localClient(p)
+			var models []string
+			if err == nil {
+				models, err = cl.Models(ctx)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				notes = append(notes, p.Name+": проверьте адрес, ключ и запуск сервера")
+				return
+			}
+			for _, id := range models {
+				out = append(out, mesh.Model{ID: p.Name + "/" + id, InputPrice: p.Pricing.InputPer1M, OutputPrice: p.Pricing.OutputPer1M})
+			}
+		}()
+	}
+	wg.Wait()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, notes
+}
+
+func (m *Manager) validate(s *saved, bind bool) error {
+	if s.Mode == "local" {
+		return nil
+	}
+	if !s.Hosting() && !s.Client() {
+		return errors.New("неизвестный режим сети")
+	}
+	u, err := url.Parse(s.URL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || strings.ContainsAny(s.URL, "?#") || !(u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname())) {
+		return errors.New("укажите HTTPS-адрес Gateway без /v1. HTTP допускается только для локального теста")
+	}
+	if s.Client() && s.ClientKey == "" || s.Hosting() && s.NodeKey == "" {
+		return errors.New("нужен ключ для каждого включённого режима")
+	}
+	if s.Client() && s.Hosting() && s.ClientKey == s.NodeKey {
+		return errors.New("используйте разные ключи узла и клиента")
+	}
+	if s.Routing.Max < 1 || s.Routing.Max > 16 {
+		return errors.New("допустимо от 1 до 16 параллельных задач")
+	}
+	switch s.Routing.Preference {
+	case "баланс", "скорость", "качество", "стоимость":
+	default:
+		return errors.New("неизвестный приоритет")
+	}
+	if !s.Hosting() {
+		return nil
+	}
+	if len(s.Shares) == 0 {
+		return errors.New("выберите хотя бы одну локальную модель")
+	}
+	if err := (mesh.Node{Name: s.Device, Limit: s.Limit, Models: s.Shares}).Validate(); err != nil {
+		return err
+	}
+	for _, model := range s.Shares {
+		p, err := m.source(model.ID)
+		if err != nil {
+			return err
+		}
+		if bind {
+			s.Bindings[model.ID] = p.Endpoint
+		}
+		if s.Bindings[model.ID] != p.Endpoint {
+			return errors.New("адрес провайдера изменился. Подтвердите модели заново")
+		}
+	}
+	return nil
+}
+func (m *Manager) prepare(c Config) (saved, error) {
+	old := m.snapshot()
+	c.URL = strings.TrimRight(strings.TrimSpace(c.URL), "/")
+	c.Device = strings.TrimSpace(c.Device)
+	c.ClientKey = strings.TrimSpace(c.ClientKey)
+	c.NodeKey = strings.TrimSpace(c.NodeKey)
+	if old.URL == c.URL {
+		if c.ClientKey == "" {
+			c.ClientKey = old.ClientKey
+		}
+		if c.NodeKey == "" {
+			c.NodeKey = old.NodeKey
+		}
+	}
+	cfg := saved{Config: c, Bindings: map[string]string{}}
+	return cfg, m.validate(&cfg, true)
+}
+func (m *Manager) Test(ctx context.Context, c Config) error {
+	s, err := m.prepare(c)
+	if err != nil {
+		return err
+	}
+	if s.Client() {
+		if _, err = nodes(ctx, s.Config); err != nil {
+			return err
+		}
+	}
+	if s.Hosting() {
+		if _, err = call(ctx, s.URL, s.NodeKey, "", "/api/node/check", nil, nil); err != nil {
+			return err
+		}
+		items, _ := m.Discover(ctx)
+		for _, share := range s.Shares {
+			found := false
+			for _, model := range items {
+				if model.ID == share.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("%s не найдена на локальном сервере", share.ID)
+			}
+		}
+	}
+	return nil
+}
+func (m *Manager) Save(c Config) error {
+	m.life.Lock()
+	defer m.life.Unlock()
+	cfg, err := m.prepare(c)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(m.file)
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".network-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	e := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if e != nil {
+		return e
+	}
+	if err = os.Rename(tmp.Name(), m.file); err != nil {
+		return err
+	}
+	m.stop()
+	m.start(cfg)
+	return nil
+}
+func (m *Manager) stop() {
+	if m.cancel != nil {
+		m.cancel()
+		m.wg.Wait()
+		m.cancel = nil
+	}
+}
+func (m *Manager) Close() { m.life.Lock(); defer m.life.Unlock(); m.stop() }
+func (m *Manager) start(cfg saved) {
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.mu.Lock()
+	m.conf = cfg
+	m.lifetime = ctx
+	m.self = mesh.Node{}
+	m.status = "Локальный режим"
+	m.diagnostic = ""
+	m.remote = nil
+	if cfg.Client() {
+		m.status = "Клиент"
+		cl, err := openai.New(openai.Config{Endpoint: cfg.URL + "/v1", APIKeyFunc: func() string { return cfg.ClientKey }})
+		if err == nil {
+			m.remote = usage.New(cl, m.Tracker(), "Network")
+		} else {
+			m.diagnostic = err.Error()
+		}
+	}
+	if cfg.Hosting() {
+		m.status = "Подключение…"
+		m.wg.Add(1)
+		go func() { defer m.wg.Done(); m.run(ctx, cfg.Config) }()
+	}
+	m.mu.Unlock()
+}
+func (m *Manager) View(ctx context.Context) State {
+	m.mu.RLock()
+	c := m.conf.Config
+	state := State{Config: c, Self: m.self, Status: m.status, Error: m.diagnostic, HasClient: c.ClientKey != "", HasNode: c.NodeKey != ""}
+	m.mu.RUnlock()
+	state.Config.ClientKey = ""
+	state.Config.NodeKey = ""
+	if c.Client() {
+		ns, err := nodes(ctx, c)
+		if err != nil {
+			state.ClientError = err.Error()
+		} else {
+			state.Nodes = ns
+		}
+	}
+	return state
+}
+func (m *Manager) Nodes(ctx context.Context) ([]mesh.Node, error) {
+	cfg := m.snapshot()
+	if !cfg.Client() {
+		return nil, errors.New("сетевой клиент выключен")
+	}
+	return nodes(ctx, cfg.Config)
+}
+
+// The reserved Network prefix fails closed even when the network is off.
+// It must never be treated as an unknown model on the default provider.
+func (m *Manager) Resolve(ref string) (core.Provider, string, error) {
+	if id, ok := strings.CutPrefix(ref, mesh.Prefix); ok {
+		return remoteProvider{m}, id, nil
+	}
+	return m.Registry.Resolve(ref)
+}
+
+type remoteProvider struct{ *Manager }
+
+func (r remoteProvider) Chat(ctx context.Context, id string, msgs []core.Message) (string, error) {
+	var acc core.Accumulator
+	if err := r.ChatStream(ctx, id, msgs, nil, acc.Add); err != nil {
+		return "", err
+	}
+	result, err := acc.Message()
+	return result.Content, err
+}
+func (r remoteProvider) ChatStream(ctx context.Context, id string, msgs []core.Message, tools []core.ToolSpec, emit func(core.StreamEvent) error) error {
+	return r.Manager.ChatStreamUsage(ctx, mesh.Prefix+id, msgs, tools, emit, nil)
+}
+func (r remoteProvider) ChatStreamUsage(ctx context.Context, id string, msgs []core.Message, tools []core.ToolSpec, emit func(core.StreamEvent) error, usageFn func(openai.Usage)) error {
+	return r.Manager.ChatStreamUsage(ctx, mesh.Prefix+id, msgs, tools, emit, usageFn)
+}
+func (m *Manager) ProviderFor(ref string) (policy.ProviderInfo, error) {
+	if strings.HasPrefix(ref, mesh.Prefix) {
+		return policy.ProviderInfo{Name: "Network", Endpoint: m.snapshot().URL}, nil
+	}
+	return m.Registry.ProviderFor(ref)
+}
+func (m *Manager) Models(ctx context.Context) ([]string, error) {
+	m.mu.RLock()
+	remote := m.remote
+	m.mu.RUnlock()
+	if remote == nil {
+		return nil, errors.New("сетевой клиент выключен")
+	}
+	return remote.Models(ctx)
+}
+func (m *Manager) ChatStreamUsage(ctx context.Context, ref string, msgs []core.Message, tools []core.ToolSpec, emit func(core.StreamEvent) error, usageFn func(openai.Usage)) error {
+	if id, ok := strings.CutPrefix(ref, mesh.Prefix); ok {
+		m.mu.RLock()
+		remote, lifetime := m.remote, m.lifetime
+		m.mu.RUnlock()
+		if remote == nil {
+			return errors.New("сетевой клиент выключен")
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(lifetime, cancel)
+		defer stop()
+		return remote.ChatStreamUsage(ctx, id, msgs, tools, emit, usageFn)
+	}
+	m.local.Add(1)
+	defer m.local.Add(-1)
+	return m.Registry.ChatStreamUsage(ctx, ref, msgs, tools, emit, usageFn)
+}

@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"agentum/internal/agentlog"
+	"agentum/internal/policy"
 )
 
 // The states a task goes through.
@@ -24,9 +25,13 @@ const slotQueue = 32
 // Task is one unit of work running in a slot. The identifying fields are set
 // at spawn; the outcome fields are filled when the task settles.
 type Task struct {
-	ID     string
-	Role   string
-	Prompt string
+	Model      string
+	child      *policy.DataPolicy
+	reassigned bool
+	isolated   bool
+	ID         string
+	Role       string
+	Prompt     string
 	// Source tells where the task came from: "cli" for the user, "model" for
 	// a delegation by the orchestrator.
 	Source string
@@ -41,6 +46,7 @@ type Task struct {
 	result     string
 	artifacts  []string
 	settleOnce sync.Once
+	stopParent func() bool
 	err        error
 }
 
@@ -86,6 +92,9 @@ func (t *Task) attachArtifacts(paths []string) {
 // project, and closes the done channel. It runs at most once.
 func (t *Task) settle(state, result string, err error) {
 	t.settleOnce.Do(func() {
+		if t.stopParent != nil {
+			t.stopParent()
+		}
 		t.mu.Lock()
 		t.state, t.result, t.err = state, result, err
 		t.mu.Unlock()
@@ -114,7 +123,10 @@ func (t *Task) settle(state, result string, err error) {
 // "cli" for the user, "model" for a delegation by the orchestrator. The task
 // runs on the slot goroutine; wait for task.Done to learn its outcome.
 func (p *Project) Spawn(role, prompt, source string) (*Task, error) {
-	slot, ok := p.byRole[role]
+	return p.spawn(p.ctx, role, prompt, source, "", nil, Routing{})
+}
+func (p *Project) spawn(parent context.Context, role, prompt, source, target string, child *policy.DataPolicy, cfg Routing) (*Task, error) {
+	slot, ok := p.Slot(role)
 	if !ok {
 		return nil, fmt.Errorf("orchestr: unknown slot role %q", role)
 	}
@@ -125,8 +137,25 @@ func (p *Project) Spawn(role, prompt, source string) (*Task, error) {
 		return nil, fmt.Errorf("orchestr: empty prompt for slot %q", role)
 	}
 	p.mu.Lock()
+	if cfg.Enabled {
+		limit := cfg.Max
+		if !cfg.Parallel || limit < 1 {
+			limit = 1
+		}
+		running := 0
+		for _, other := range p.tasks {
+			if other.Source == sourceModel && other.State() == StateRunning {
+				running++
+			}
+		}
+		if running >= limit {
+			p.mu.Unlock()
+			return nil, errors.New("достигнут предел параллельных задач, дождись результата")
+		}
+	}
 	p.seq++
 	task := &Task{
+		Model: target, child: child, isolated: cfg.Enabled,
 		ID:     fmt.Sprintf("t%d", p.seq),
 		Role:   role,
 		Prompt: prompt,
@@ -136,13 +165,17 @@ func (p *Project) Spawn(role, prompt, source string) (*Task, error) {
 		proj:   p,
 	}
 	task.ctx, task.cancel = context.WithCancel(p.ctx)
+	if cfg.Enabled {
+		stop := context.AfterFunc(parent, task.cancel)
+		task.stopParent = stop
+	}
 	p.tasks[task.ID] = task
 	p.taskOrder = append(p.taskOrder, task.ID)
 	p.mu.Unlock()
 	// The spawn is recorded before the task is queued, so the journal never
 	// shows a turn without its spawn.
 	p.journal.Record(role, agentlog.KindTaskSpawned, map[string]string{
-		"task": task.ID, "role": role, "source": source, "prompt": clip(prompt, 200),
+		"task": task.ID, "role": role, "source": source, "model": target, "prompt": clip(prompt, 200),
 	})
 	select {
 	case slot.queue <- task:
@@ -206,11 +239,11 @@ func (p *Project) SendMessage(id, message string) error {
 	if strings.TrimSpace(message) == "" {
 		return errors.New("orchestr: пустое сообщение")
 	}
-	slot, ok := p.byRole[task.Role]
+	slot, ok := p.Slot(task.Role)
 	if !ok {
 		return fmt.Errorf("orchestr: неизвестный слот %q", task.Role)
 	}
-	if !slot.inject(message) {
+	if !slot.injectTask(task, message) {
 		return fmt.Errorf("orchestr: задача %s сейчас не выполняется (в очереди или уже завершена): сообщение не доставлено", id)
 	}
 	p.journal.Record(task.Role, agentlog.KindMessageSent, map[string]string{
