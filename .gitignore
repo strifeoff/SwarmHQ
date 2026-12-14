@@ -1,6 +1,5 @@
 /deploy/network/docker/.env
 /build/network-tools/
-/build/network-dist/
 /Agentum-Windows/
 .agentum/
 .agentum-*/
