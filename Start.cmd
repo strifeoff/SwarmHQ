@@ -8,12 +8,14 @@ rem others. The settings file is created when missing and the workspace is this
 rem folder. Use --selfdev to run the self-development project instead (the agent
 rem edits its own repository on the dev contour), --cli for the console chat.
 rem Arguments after the script flags go to the program.
+set "keep=0"
 set "app=agentum-ui"
 set "selfdev=0"
 set "progargs="
 :parse_args
 if "%~1"=="" goto args_done
 set "arg=%~1"
+if /i "!arg!"=="--keep-terminal" set "keep=1"
 if /i "!arg!"=="--cli" set "app=agentum"
 if /i "!arg!"=="--selfdev" set "selfdev=1"
 if /i "!arg:~0,2!"=="--" goto skip_arg
@@ -72,6 +74,11 @@ set "arch=arm64"
 :select
 set "bin=portable\bin\windows-%arch%\%app%.exe"
 if exist "%bin%" goto launch
+set "release=build\releases\Agentum-windows-amd64.zip"
+if "%arch%"=="amd64" if "%app%"=="agentum-ui" if exist "%release%" (
+    set "bin=build\runtime\Agentum\Agentum.exe"
+    goto launch
+)
 set "bin=build\dev\windows-%arch%\%app%.exe"
 if exist "%bin%" goto launch
 rem Nothing is built yet: go run builds and starts the current code.
@@ -96,13 +103,7 @@ rem interface is started detached and this script leaves at once, which is
 rem what makes the stock console close itself with no setting to change.
 rem An interface that is already running is left alone: the record of its
 rem process says so, and a second one would only be refused anyway.
-set "keep=0"
 set "running=0"
-rem A bare "for ... in ()" is a syntax error, so the scan runs only when
-rem something was passed at all: a double-click passes nothing.
-if not "%~1"=="" (
-    for %%A in (%*) do if /i "%%A"=="--keep-terminal" set "keep=1"
-)
 rem The record of a running interface lives in the state directory of the
 rem contour this start would use.
 set "statedir=.agentum"
@@ -112,6 +113,10 @@ if "%keep%"=="0" if exist "%statedir%\ui.pid" (
     if defined UIPID (
         tasklist /FI "PID eq !UIPID!" 2>nul | find "!UIPID!" >nul && set "running=1"
     )
+)
+if "%bin%"=="build\runtime\Agentum\Agentum.exe" if "%running%"=="0" (
+    if not exist "build\runtime" mkdir "build\runtime"
+    tar.exe -xf "%release%" -C "build\runtime" Agentum/Agentum.exe || exit /b 1
 )
 if "%selfdev%"=="1" (set "runargs=-config settings.json -project selfdev.json -contour dev") else (set "runargs=-config settings.json -workspace .")
 if "%keep%"=="1" (

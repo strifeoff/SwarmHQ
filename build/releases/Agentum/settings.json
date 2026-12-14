@@ -1,0 +1,45 @@
+{
+  "model": "STRATA/qwen4-35b-a3b-ud-q4_k_xl",
+  "providers": [
+    {
+      "name": "STRATA",
+      "endpoint": "http://127.0.0.1:47831/v1",
+      "apiKeyEnv": "",
+      "models": [
+        "qwen4-35b-a3b-ud-q4_k_xl"
+      ],
+      "fallback": "",
+      "pricing": {
+        "inputPer1M": 0,
+        "outputPer1M": 0
+      }
+    },
+    {
+      "name": "chatgpt",
+      "endpoint": "",
+      "apiKeyEnv": "",
+      "models": [
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-reserve",
+        "codex-auto-review"
+      ],
+      "fallback": "",
+      "pricing": {
+        "inputPer1M": 0,
+        "outputPer1M": 0
+      },
+      "local": false,
+      "auth": "chatgpt"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Promotes a dev build into the stable contour: compiles all six targets into
+# Promotes a dev build into the stable contour: compiles the current target into
 # build/staging, waits for the running stable instance to exit (its lock file
 # in the state directory of the workspace), then swaps the files of
 # portable/bin for the current platform in place. The swap goes through a
@@ -24,8 +24,6 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-sh scripts/compile.sh build/staging
-
 os=$(uname -s | tr 'A-Z' 'a-z')
 case $os in
 mingw* | msys* | cygwin*) os=windows ;;
@@ -35,6 +33,7 @@ case $arch in
 x86_64 | amd64) arch=amd64 ;;
 arm64 | aarch64) arch=arm64 ;;
 esac
+sh scripts/compile.sh build/staging "$os/$arch"
 name=agentum
 [ "$os" = windows ] && name=agentum.exe
 target="portable/bin/$os-$arch"

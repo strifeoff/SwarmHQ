@@ -8,6 +8,8 @@ import tempfile
 import hashlib
 import io
 import json
+import plistlib
+import struct
 from pathlib import Path
 import stat
 import tarfile
@@ -17,6 +19,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "build" / "network-dist" / "static-page"
 BIN = DIST / "bin"
+RELEASES = ROOT / "build" / "releases"
 DEPLOY = ROOT / "deploy" / "network" / "docker"
 MODEL = "qwen4-35b-a3b-ud-q4_k_xl"
 PROVIDER = "STRATA"
@@ -68,15 +71,45 @@ def archive(path, files):
 
 
 def desktop():
-    files = {
+    win = (BIN / "Agentum.exe").read_bytes()
+    mac = (BIN / "Agentum-macos-arm64").read_bytes()
+    pe = struct.unpack_from("<I", win, 60)[0]
+    if win[:2] != b"MZ" or win[pe:pe+6] != b"PE\0\0\x64\x86":
+        raise ValueError("Expected Windows AMD64 executable")
+    if struct.unpack_from("<II", mac) != (0xfeedfacf, 0x0100000c) or struct.unpack_from("<I", mac, 12)[0] != 2:
+        raise ValueError("Expected an ARM64 Mach-O executable")
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    info = plistlib.loads((ROOT / "Agentum.app/Contents/Info.plist").read_bytes())
+    info.update(CFBundleVersion=version, CFBundleShortVersionString=version,
+                CFBundleExecutable="Agentum", LSMinimumSystemVersion="12.0")
+    defaults = {
         "settings.json": (json_bytes(SETTINGS), 0o600),
         "roles.json": (json_bytes(ROLES), 0o600),
+    }
+    guides = {
         "README.md": (text(ROOT / "docs" / "network.md"), 0o644),
         "GitHub.md": (text(ROOT / "docs" / "github.md"), 0o644),
-        "Agentum.exe": ((BIN / "Agentum.exe").read_bytes(), 0o755),
+    }
+    windows = {
+        **defaults, **guides,
+        "Agentum.exe": (win, 0o755),
         "Start.cmd": (b'@echo off\r\ncd /d "%~dp0"\r\n"Agentum.exe" -workspace .\r\n', 0o755),
     }
-    return archive(DIST / "Agentum-windows-amd64.zip", {"Agentum/" + k: v for k, v in files.items()})
+    macos = {
+        "Info.plist": (plistlib.dumps(info), 0o644),
+        "MacOS/Agentum": (mac, 0o755),
+        **{"Resources/" + k: v for k, v in {**defaults, **guides}.items()},
+    }
+    RELEASES.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=DIST) as tmp:
+        outputs = {
+            "Agentum-windows-amd64.zip": {"Agentum/" + k: v for k, v in windows.items()},
+            "Agentum-macos-arm64.zip": {"Agentum.app/Contents/" + k: v for k, v in macos.items()},
+        }
+        for name, files in outputs.items():
+            print(archive(Path(tmp) / name, files))
+        for name in outputs:
+            (Path(tmp) / name).replace(RELEASES / name)
 
 
 def docker(*args):
@@ -114,14 +147,10 @@ def server():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--desktop-only", action="store_true", help="package the Windows desktop (default)")
+    mode.add_argument("--desktop-only", action="store_true", help="package Windows x64 and macOS ARM64 (default)")
     mode.add_argument("--include-gateway", action="store_true", help="also export Linux Docker images and VPS files")
     args = parser.parse_args()
-    hashes = [desktop()]
+    desktop()
     if args.include_gateway:
         images()
-        hashes.append(server())
-    elif (DIST / "Agentum-VPS-ubuntu-amd64.tar.gz").exists():
-        previous = DIST / "Agentum-VPS-ubuntu-amd64.tar.gz"
-        hashes.append(hashlib.sha256(previous.read_bytes()).hexdigest() + "  " + previous.name)
-    (DIST / "SHA256SUMS").write_bytes(("\n".join(hashes) + "\n").encode("ascii"))
+        (DIST / "SHA256SUMS").write_bytes((server() + "\n").encode("ascii"))

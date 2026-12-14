@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -54,6 +55,12 @@ var (
 )
 
 func main() {
+	if runtime.GOOS == "darwin" {
+		if err := prepareMacBundle(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	path := flag.String("config", "settings.json", "путь к настройкам")
 	workspaceDir := flag.String("workspace", "", "каталог рабочей области; файловые инструменты агента ограничены этим каталогом")
 	yes := flag.Bool("yes", false, "не спрашивать подтверждение запуска команд инструментом run_command")

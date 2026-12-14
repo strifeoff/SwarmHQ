@@ -65,7 +65,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<key>CFBundleShortVersionString</key><string>$version</string>
 	<key>CFBundleVersion</key><string>$version</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>LSMinimumSystemVersion</key><string>10.13</string>
+	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>LSUIElement</key><false/>
 	<key>NSAppTransportSecurity</key>

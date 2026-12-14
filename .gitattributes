@@ -1,3 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 deploy/network/docker/* text eol=lf
+/build/releases/*.zip binary
+*.command text eol=lf
+*.sh text eol=lf
+Agentum.app/Contents/MacOS/Agentum text eol=lf

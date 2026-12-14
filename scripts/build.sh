@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the portable binaries: both programs for all six targets under
+# Builds the portable binaries: both programs for both desktop targets under
 # portable/bin, with the version and commit stamp from scripts/version.sh.
 # The portable contract is this script: copy the whole portable folder and
 # the binaries run without Go.

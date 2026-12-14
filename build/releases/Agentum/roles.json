@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "roles": [
+    {
+      "limits": {
+        "autoContext": true,
+        "contextSize": 500000,
+        "threshold": 80,
+        "compress": true,
+        "keepFacts": true,
+        "unlimited": true,
+        "taskTokens": 0,
+        "sessionTokens": 0,
+        "detectRepeats": true,
+        "stopStalled": true,
+        "maxErrors": 3
+      },
+      "name": "Прораб",
+      "model": "chatgpt/gpt-6.3-astra",
+      "system": "Составляй план, поручай исполнителям части работы и проверяй результаты. Дай пользователю итоговый ответ.",
+      "tools": [
+        "web_search",
+        "web_fetch",
+        "browser_click",
+        "browser_evaluate",
+        "browser_extract_text",
+        "browser_navigate",
+        "browser_screenshot"
+      ],
+      "main": true
+    },
+    {
+      "limits": {
+        "autoContext": true,
+        "contextSize": 500000,
+        "threshold": 80,
+        "compress": true,
+        "keepFacts": true,
+        "unlimited": true,
+        "taskTokens": 0,
+        "sessionTokens": 0,
+        "detectRepeats": true,
+        "stopStalled": true,
+        "maxErrors": 3
+      },
+      "name": "Кодер",
+      "model": "STRATA/qwen4-35b-a3b-ud-q4_k_xl",
+      "system": "Решай порученные задачи разработки и объясняй решения."
+    },
+    {
+      "limits": {
+        "autoContext": true,
+        "contextSize": 500000,
+        "threshold": 80,
+        "compress": true,
+        "keepFacts": true,
+        "unlimited": true,
+        "taskTokens": 0,
+        "sessionTokens": 0,
+        "detectRepeats": true,
+        "stopStalled": true,
+        "maxErrors": 3
+      },
+      "name": "Проверяющий",
+      "model": "chatgpt/gpt-6.3-astra",
+      "system": "Проверяй решения, указывай ошибки и предлагай тесты."
+    }
+  ]
+}

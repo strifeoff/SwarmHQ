@@ -141,6 +141,12 @@ if [ -f secrets.env ]; then
     . ./secrets.env
 fi
 
+release=build/releases/Agentum-macos-arm64.zip
+use_release=0
+if [ "$os-$arch/$app" = darwin-arm64/agentum-ui ] && [ -f "$release" ]; then
+    use_release=1
+fi
+
 # --check reports what the start would do and changes nothing.
 if [ "$check" = 1 ]; then
     [ -f settings.json ] && echo "settings.json: есть" || echo "settings.json: будет создан (endpoint http://127.0.0.1:11434/v1, провайдер lan)"
@@ -160,6 +166,8 @@ if [ "$check" = 1 ]; then
     fi
     if [ -x "portable/bin/$os-$arch/$app" ]; then
         echo "программа: portable/bin/$os-$arch/$app"
+    elif [ "$use_release" = 1 ]; then
+        echo "программа: $release"
     elif [ -x "build/dev/$os-$arch/$app" ]; then
         echo "программа: build/dev/$os-$arch/$app"
     else
@@ -205,6 +213,19 @@ fi
 # nothing is built yet, the dev script builds the current platform and starts
 # it, which is the same loop the dev contour is made of.
 bin="portable/bin/$os-$arch/$app"
+if [ ! -x "$bin" ] && [ "$use_release" = 1 ]; then
+    # Keep the repository workspace and settings when using its existing launcher.
+    bin=build/runtime/darwin-arm64/agentum-ui
+    mkdir -p "${bin%/*}"
+    if [ ! -x "$bin" ] || [ "$release" -nt "$bin" ]; then
+        tmp=$(mktemp "$bin.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        /usr/bin/unzip -p "$release" Agentum.app/Contents/MacOS/Agentum > "$tmp"
+        chmod 755 "$tmp"
+        mv -f "$tmp" "$bin"
+        trap - EXIT
+    fi
+fi
 if [ ! -x "$bin" ]; then
     bin="build/dev/$os-$arch/$app"
 fi
