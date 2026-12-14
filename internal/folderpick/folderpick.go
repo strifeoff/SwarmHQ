@@ -2,7 +2,8 @@
 // the user for a project directory instead of them typing the path. On macOS
 // the chooser is the standard open panel, driven through osascript's "choose
 // folder" — the same dialog Finder uses, which needs no extra permission.
-// Windows uses the system Forms dialog. Manual paths work on all platforms.
+// Elsewhere the picker reports that it is unavailable and the interface keeps
+// its manual path field.
 package folderpick
 
 import (
@@ -12,7 +13,7 @@ import (
 
 // ErrUnsupported is returned on a platform without a folder chooser; the
 // caller falls back to the manual path field.
-var ErrUnsupported = errors.New("системный выбор папки недоступен. Введите путь вручную")
+var ErrUnsupported = errors.New("системный выбор папки доступен только на macOS; введите путь вручную")
 
 // ParseChoice turns the outcome of a chooser command into a directory path.
 // stdout carries the chosen path on success. When the chooser failed, a

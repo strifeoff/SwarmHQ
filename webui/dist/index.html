@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agentum</title>
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/repo.css">
 </head>
 <body>
 <main class="layout" id="layout">
@@ -31,13 +30,7 @@
   </aside>
   <section class="chat">
     <button id="side-open" type="button" class="ghost icon side-open hidden" title="Показать диалоги">›</button>
-    <div class="repo-strip">
-      <div id="projects" class="project-strip" aria-label="Проекты"></div>
-      <button id="repo-open" type="button" title="Просмотр изменений, ветки и GitHub">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4" cy="3" r="2"/><circle cx="4" cy="13" r="2"/><circle cx="12" cy="3" r="2"/><path d="M4 5v6m8-6v1q0 3-4 3H4"/></svg>
-        GitHub
-      </button>
-    </div>
+    <div id="projects" class="project-strip" aria-label="Проекты"></div>
     <div id="roles" class="role-strip" aria-label="Роли"></div>
     <div id="messages" class="messages" aria-live="polite"></div>
     <form id="composer" class="composer">
@@ -61,95 +54,9 @@
       <button id="drawer-close" type="button" class="ghost icon" title="Закрыть панель">×</button>
     </span>
   </div>
-  <div id="drawer-counters"></div>
   <div id="drawer-status" class="drawer-status muted"></div>
   <ul id="drawer-events" class="list drawer-events"></ul>
 </aside>
-
-<div id="repo-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="repo-title">
-  <div class="modal-box repo-box">
-    <div class="repo-header">
-      <div class="repo-heading">
-        <h2 id="repo-title">Git и GitHub</h2>
-        <strong id="repo-project"></strong>
-        <span id="repo-origin"></span>
-      </div>
-      <button type="button" class="ghost" id="repo-refresh">Обновить</button>
-      <button type="button" class="ghost" data-dismiss="repo-modal" aria-label="Закрыть Git">✕</button>
-    </div>
-    <div class="repo-tabs">
-      <button data-panel="changes">Изменения <span id="repo-count"></span></button>
-      <button data-panel="branches">Ветки и синхронизация</button>
-      <button data-panel="github">GitHub</button>
-      <span id="repo-branch"></span>
-    </div>
-    <div id="repo-body">
-      <div id="repo-empty" class="repo-block hidden">
-        <strong id="repo-empty-title"></strong>
-        <p id="repo-empty-hint" class="muted"></p>
-        <div class="repo-actions">
-          <button id="repo-folder">Добавить папку</button>
-          <button id="repo-init">Создать репозиторий Git</button>
-          <button id="repo-to-cloud" class="primary">Клонировать с GitHub</button>
-        </div>
-      </div>
-      <section id="repo-changes" class="repo-columns">
-        <div class="repo-list-column">
-          <div id="repo-list"></div>
-          <div class="repo-commit">
-            <label for="repo-message">Сообщение коммита</label>
-            <textarea id="repo-message" rows="3" maxlength="4096" placeholder="Что изменилось и зачем"></textarea>
-            <button type="button" class="primary" id="repo-commit">Создать коммит</button>
-          </div>
-        </div>
-        <div class="repo-code">
-          <div class="repo-code-title"><span id="repo-path"></span><span id="repo-lines"></span><button id="repo-review" title="Вставить запрос и сравнение в чат без отправки">Попросить проверку</button></div>
-          <pre id="repo-diff" tabindex="0"></pre>
-        </div>
-      </section>
-      <section id="repo-branches" class="repo-page hidden">
-        <div class="repo-block">
-          <h3>Текущая ветка</h3>
-          <p id="repo-track"></p>
-          <div class="repo-actions">
-            <button id="repo-fetch">Получить сведения</button>
-            <button id="repo-pull">Обновить ветку</button>
-            <button id="repo-push" class="primary">Отправить на GitHub</button>
-          </div>
-          <p class="muted">Обновление допускает только прямую перемотку. Отправляются коммиты текущей ветки в одноимённую ветку origin.</p>
-        </div>
-        <div class="repo-block">
-          <h3>Локальные ветки</h3>
-          <div class="repo-actions"><select id="repo-refs" aria-label="Локальная ветка"></select><button id="repo-switch">Переключиться</button></div>
-          <div class="repo-actions"><input id="repo-new" placeholder="agentum/feature" aria-label="Имя новой ветки"><button id="repo-create">Создать ветку</button><button id="repo-worktree">В отдельной папке</button></div>
-          <input id="repo-work-parent" placeholder="Родительская папка для рабочей копии · пусто для диалога выбора" aria-label="Родительская папка для рабочей копии" spellcheck="false">
-          <p class="muted">Отдельная рабочая копия (worktree) создаётся из последнего коммита. Незавершённые изменения останутся в исходной папке.</p>
-        </div>
-      </section>
-      <section id="repo-github" class="repo-page hidden">
-        <div class="repo-block">
-          <div class="repo-actions"><strong id="repo-account">Аккаунт GitHub</strong><button id="repo-connect">Использовать вход Git</button><button id="repo-login">Войти в браузере</button></div>
-          <p class="muted">Авторизация через Git Credential Manager. Доступ используется на этом ПК. Для работы с файлами и коммитами вход не нужен.</p>
-          <div class="repo-actions"><select id="repo-remotes" aria-label="Репозитории аккаунта" class="hidden"></select></div>
-          <div class="repo-actions"><input id="repo-name" placeholder="владелец/репозиторий или URL GitHub" aria-label="Репозиторий GitHub" spellcheck="false">
-            <button id="repo-clone">Клонировать…</button><button id="repo-link">Подключить origin</button><button id="repo-private">Создать приватный</button>
-          </div>
-          <input id="repo-clone-parent" placeholder="Куда клонировать · пусто для диалога выбора папки" aria-label="Родительская папка для клонирования" spellcheck="false">
-          <p id="repo-remote-hint" class="muted"></p>
-        </div>
-        <div class="repo-block hidden" id="repo-pr-box">
-          <h3>Новый pull request</h3>
-          <div class="repo-actions"><span id="repo-head"></span><span>→</span><input id="repo-base" placeholder="Базовая ветка" aria-label="Базовая ветка"></div>
-          <input id="repo-title-pr" placeholder="Заголовок" aria-label="Заголовок PR" maxlength="240">
-          <textarea id="repo-description" rows="3" placeholder="Описание изменений и проверок" aria-label="Описание PR" maxlength="32000"></textarea>
-          <div class="repo-actions"><button class="primary" id="repo-draft">Создать черновик PR</button><span id="repo-result"></span></div>
-        </div>
-        <div id="repo-issues" class="repo-block hidden"></div>
-      </section>
-    </div>
-    <div class="repo-footer"><span id="repo-feedback" role="status"></span><span id="repo-mode" class="muted"></span></div>
-  </div>
-</div>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
   <div class="modal-box">
@@ -354,34 +261,7 @@
     <label class="field"><span class="field-label">Название роли</span>
       <input id="role-name" placeholder="например researcher" spellcheck="false">
     </label>
-    <div id="limits-model" class="muted"></div>
-    <div class="role-limits" id="role-limits">
-      <section>
-        <h3>Контекст модели</h3>
-        <label><input id="limit-autoContext" type="checkbox"> Определять автоматически</label>
-        <label class="limit-pair"><span id="limit-size-title">Размер контекста</span><input id="limit-contextSize" type="number" min="1024" max="10000000" required></label>
-        <div class="muted" id="limit-source"></div>
-      </section>
-      <section>
-        <h3>Использование контекста</h3>
-        <label><input id="limit-compress" type="checkbox"> Автоматически сжимать историю</label>
-        <label class="limit-pair">Порог сжатия, % <input id="limit-threshold" type="number" min="10" max="100" required></label>
-        <label title="Выдержки из запросов и ответов с приоритетом явно отмеченных фактов и решений"><input id="limit-keepFacts" type="checkbox"> Сохранять важные факты</label>
-      </section>
-      <section>
-        <h3>Бюджет токенов</h3>
-        <label><input id="limit-unlimited" type="checkbox"> Без ограничений</label>
-        <label class="limit-pair">На одну задачу <input id="limit-taskTokens" type="number" min="1" max="9007199254740991" placeholder="∞"></label>
-        <label class="limit-pair">На сессию <input id="limit-sessionTokens" type="number" min="1" max="9007199254740991" placeholder="∞"></label>
-        <div class="muted">Пустое поле оставляет расход без лимита.</div>
-      </section>
-      <section>
-        <h3>Защита от зацикливания</h3>
-        <label><input id="limit-detectRepeats" type="checkbox"> Обнаруживать повторы действий</label>
-        <label><input id="limit-stopStalled" type="checkbox"> Останавливать задачи без прогресса</label>
-        <label class="limit-pair">Максимум повторов ошибки <input id="limit-maxErrors" type="number" min="1" max="100" required></label>
-      </section>
-    </div>
+    <div class="item-body muted">Модель роль не хранит: её назначают горячей подмене — долгое нажатие на карточку роли открывает выбор провайдера и модели. Выбор сохраняется в этом чате.</div>
     <div class="role-tools">
       <span class="field-label">Инструменты роли</span>
       <div id="role-tools" class="tools-grid"></div>
@@ -419,7 +299,7 @@
     <h2 id="project-title">Доступ к папке проекта</h2>
     <p class="muted">Выберите папку на этом компьютере или введите путь вручную — роли получат в ней файловые инструменты. После добавления нажмите на её карточку, чтобы переключиться.</p>
     <label class="field"><span class="field-label">Путь к папке</span>
-      <input id="project-path" placeholder="Полный путь к папке проекта" spellcheck="false">
+      <input id="project-path" placeholder="например /Users/you/projects/demo" spellcheck="false">
     </label>
     <div class="modal-actions">
       <button id="project-browse" type="button" class="primary">Выбрать папку…</button>
@@ -498,9 +378,7 @@
 
 <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
 
-<script src="/limits.js"></script>
 <script src="/app.js"></script>
 <script src="/network.js"></script>
-<script src="/repo.js"></script>
 </body>
 </html>

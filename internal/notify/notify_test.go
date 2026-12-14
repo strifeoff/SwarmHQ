@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -184,10 +183,11 @@ func TestPerEventSound(t *testing.T) {
 	}
 	doneName, doneArgs, _ := soundArgs(EventTaskDone)
 	failName, failArgs, _ := soundArgs(EventTaskFail)
-	// Windows uses the same PowerShell flags for different beep commands.
-	if doneName == failName && slices.Equal(doneArgs, failArgs) {
-		t.Errorf("the events share the sound %q %q", doneName, doneArgs)
+	if len(doneArgs) > 0 && len(failArgs) > 0 && doneArgs[0] == failArgs[0] {
+		t.Errorf("the events share the sound %q", doneArgs[0])
 	}
+	_ = doneName
+	_ = failName
 }
 
 // TestTestAlwaysSends checks that the test notification ignores the toggles

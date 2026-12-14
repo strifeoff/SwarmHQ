@@ -29,13 +29,6 @@ func New(inner core.Provider, tracker *Tracker, provider string) *Middleware {
 	return &Middleware{inner: inner, tracker: tracker, provider: provider}
 }
 
-func (m *Middleware) ContextSize(id string) int {
-	if catalog, ok := m.inner.(interface{ ContextSize(string) int }); ok {
-		return catalog.ContextSize(id)
-	}
-	return 0
-}
-
 // Models forwards the model list of the wrapped provider.
 func (m *Middleware) Models(ctx context.Context) ([]string, error) {
 	return m.inner.Models(ctx)

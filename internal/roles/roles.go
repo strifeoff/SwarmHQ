@@ -28,12 +28,11 @@ const FileName = "roles.json"
 // optional system prompt, and the tools it may use. Main marks the role the
 // user talks to; exactly one role of a document is main.
 type Role struct {
-	Limits *core.RoleLimits `json:"limits,omitempty"`
-	Name   string           `json:"name"`
-	Model  string           `json:"model,omitempty"`
-	System string           `json:"system,omitempty"`
-	Tools  []string         `json:"tools,omitempty"`
-	Main   bool             `json:"main,omitempty"`
+	Name   string   `json:"name"`
+	Model  string   `json:"model,omitempty"`
+	System string   `json:"system,omitempty"`
+	Tools  []string `json:"tools,omitempty"`
+	Main   bool     `json:"main,omitempty"`
 	// Reasoning is the reasoning effort the role asks of its model: "",
 	// "minimal", "low", "medium", or "high". Absent means the model decides.
 	Reasoning string `json:"reasoning,omitempty"`
@@ -94,11 +93,6 @@ func (d Doc) Validate() error {
 		seen[name] = true
 		if role.Main {
 			mains++
-		}
-		if role.Limits != nil {
-			if err := role.Limits.Validate(); err != nil {
-				return fmt.Errorf("роль %q: %w", name, err)
-			}
 		}
 		if role.Reasoning != "" && !core.ValidReasoning(role.Reasoning) {
 			return fmt.Errorf("roles: роль %q: неизвестное усилие рассуждения %q", name, role.Reasoning)

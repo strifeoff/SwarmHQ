@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"agentum/internal/core"
 	"agentum/internal/policy"
 )
 
@@ -126,8 +125,6 @@ func (w WorkspaceSpec) validate() error {
 
 // SlotSpec is one slot of the project specification.
 type SlotSpec struct {
-	// Limits is provided by the desktop role editor. Explicit project specifications keep their own budgets.
-	Limits *core.RoleLimits `json:"-"`
 	// Role names the slot; "orchestrator" is reserved for the delegating slot.
 	Role string `json:"role"`
 	// Main marks the slot as the main role of the project: it receives the

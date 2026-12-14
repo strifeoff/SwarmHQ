@@ -22,6 +22,11 @@ import (
 	"agentum/internal/workspace"
 )
 
+const (
+	// roleBudget is the token allowance of every role slot of the chat.
+	roleBudget = 200000
+)
+
 // projectSlots returns the slot specifications of the run: the file given with
 // -project, or the role chat built from the role file next to the settings. A
 // specification keeps its own slots, as the CLI does.
@@ -70,18 +75,14 @@ func buildSlots(doc *roles.Doc, settings *resolver.Settings, modelFlag string, p
 	specs := make([]orchestr.SlotSpec, 0, len(doc.Roles))
 	mainIndex := -1
 	for i, role := range doc.Roles {
-		limits := core.DefaultRoleLimits()
-		if role.Limits != nil {
-			limits = *role.Limits
-		}
 		spec := orchestr.SlotSpec{
-			Role:      role.Name,
-			Model:     role.Model,
-			System:    role.System,
-			Tools:     availableTools(pool, role.Tools),
-			Main:      role.Main,
-			Limits:    &limits,
-			Reasoning: role.Reasoning,
+			Role:         role.Name,
+			Model:        role.Model,
+			System:       role.System,
+			Tools:        availableTools(pool, role.Tools),
+			Main:         role.Main,
+			BudgetTokens: roleBudget,
+			Reasoning:    role.Reasoning,
 		}
 		if role.Main {
 			mainIndex = i

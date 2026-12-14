@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,8 +94,7 @@ func TestStoreSetLoadAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Windows exposes the read-only attribute through FileMode, not POSIX group/other bits.
-	if perm := info.Mode().Perm(); perm&0600 != 0600 || (runtime.GOOS != "windows" && perm != 0600) {
+	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("file mode = %o, want 600", perm)
 	}
 }
@@ -104,7 +102,6 @@ func TestStoreSetLoadAndPermissions(t *testing.T) {
 func TestCodexFallback(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
 	codexDir := filepath.Join(home, ".codex")
 	if err := os.MkdirAll(codexDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -183,7 +180,6 @@ func TestValidTokenRefreshes(t *testing.T) {
 func TestValidTokenNotLoggedIn(t *testing.T) {
 	// Isolate the home so the Codex CLI fallback finds nothing either.
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	s, err := Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -249,7 +249,7 @@ func (fs *LocalFS) escapeErr(p string) error {
 // is the slash-separated path of that directory inside the root.
 func (fs *LocalFS) entry(rel, name string, info os.FileInfo) Entry {
 	return Entry{
-		Path:    path.Join(filepath.ToSlash(rel), name),
+		Path:    path.Join(rel, name),
 		Name:    name,
 		Dir:     info.IsDir(),
 		Size:    info.Size(),

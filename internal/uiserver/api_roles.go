@@ -11,26 +11,22 @@ import (
 	"strings"
 
 	"agentum/internal/agentlog"
-	"agentum/internal/core"
-	"agentum/internal/orchestr"
 	"agentum/internal/roles"
 )
 
 // roleView is one role as the interface shows it: the stored card plus the
 // live state of its slot.
 type roleView struct {
-	orchestr.Counters
-	Limits   *core.RoleLimits `json:"limits,omitempty"`
-	Name     string           `json:"name"`
-	Model    string           `json:"model"`
-	System   string           `json:"system"`
-	Tools    []string         `json:"tools"`
-	Main     bool             `json:"main"`
-	ReadOnly bool             `json:"readOnly,omitempty"`
-	Busy     bool             `json:"busy"`
-	Running  string           `json:"running,omitempty"`
-	Spent    int              `json:"spent"`
-	Budget   int              `json:"budget"`
+	Name     string   `json:"name"`
+	Model    string   `json:"model"`
+	System   string   `json:"system"`
+	Tools    []string `json:"tools"`
+	Main     bool     `json:"main"`
+	ReadOnly bool     `json:"readOnly,omitempty"`
+	Busy     bool     `json:"busy"`
+	Running  string   `json:"running,omitempty"`
+	Spent    int      `json:"spent"`
+	Budget   int      `json:"budget"`
 	// Status is the model health probed in the background: "online",
 	// "steady", or "offline"; empty until the first probe lands.
 	Status string `json:"status,omitempty"`
@@ -73,8 +69,6 @@ func (s *Server) live(view *roleView) {
 	view.Busy = running != ""
 	view.Running = running
 	view.Spent = slot.Spent()
-	view.Counters = slot.Counters()
-	view.Limits = slot.Limits()
 	view.Budget = slot.Budget()
 	view.Reasoning = slot.Reasoning()
 	// The slot's model is what actually runs. A switch made through the
@@ -170,13 +164,12 @@ type rolesRequest struct {
 
 // roleForm is one card of the save request.
 type roleForm struct {
-	Limits    *core.RoleLimits `json:"limits,omitempty"`
-	Name      string           `json:"name"`
-	Model     string           `json:"model"`
-	System    string           `json:"system"`
-	Tools     []string         `json:"tools"`
-	Main      bool             `json:"main"`
-	Reasoning string           `json:"reasoning,omitempty"`
+	Name      string   `json:"name"`
+	Model     string   `json:"model"`
+	System    string   `json:"system"`
+	Tools     []string `json:"tools"`
+	Main      bool     `json:"main"`
+	Reasoning string   `json:"reasoning,omitempty"`
 }
 
 // handleSaveRoles saves the role list: the cards are validated, written
@@ -206,7 +199,6 @@ func (s *Server) handleSaveRoles(w http.ResponseWriter, r *http.Request) {
 			Tools:     form.Tools,
 			Main:      form.Main,
 			Reasoning: strings.TrimSpace(form.Reasoning),
-			Limits:    form.Limits,
 		})
 	}
 	if err := doc.Validate(); err != nil {
@@ -237,12 +229,11 @@ func (s *Server) handleSaveRoles(w http.ResponseWriter, r *http.Request) {
 	// be added back to the chat later from the "+ Роль" picker.
 	s.collectRoles(doc)
 	s.journal.Record(confirmSlot, agentlog.KindRolesUpdated, map[string]string{"path": s.roles})
-	note := "Чтобы применить сохранённые настройки, перезапустите программу"
-	applied := s.applyRolesDoc(&doc)
-	if applied {
+	note := "роли сохранены; перезапустите программу, чтобы применить"
+	if s.applyRolesDoc(&doc) {
 		note = "роли применены на лету"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": s.roles, "note": note, "applied": applied})
+	writeJSON(w, http.StatusOK, map[string]string{"path": s.roles, "note": note})
 }
 
 // applyRolesDoc applies a saved role document to the running project, live,
@@ -262,6 +253,5 @@ func (s *Server) applyRolesDoc(doc *roles.Doc) bool {
 		s.journal.Record(confirmSlot, agentlog.KindRolesUpdated, map[string]string{"path": s.roles, "error": err.Error()})
 		return false
 	}
-	s.bindChatSlots()
 	return true
 }

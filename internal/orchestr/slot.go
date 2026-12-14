@@ -24,8 +24,6 @@ type Slot struct {
 	binding       string // the concrete model ID the reference resolves to
 	reasoning     string // the reasoning effort the slot asks of its model
 	budget        int
-	limits        *core.RoleLimits
-	counters      Counters
 	workspace     WorkspaceSpec
 	tools         *core.ToolRegistry
 	provider      core.Provider
@@ -127,14 +125,9 @@ func (s *Slot) execute(task *Task) {
 	}
 	s.mu.Lock()
 	s.current = task
-	s.counters.TaskSpent = 0
-	s.counters.Compressed = false
 	session := s.session
 	if task.isolated {
 		session = core.NewSession(s.provider, task.Model).SetSystem(s.spec.System).SetTools(s.tools).SetObserver(s.observe)
-	}
-	if s.limits != nil {
-		session.SetRoleGuard(*s.limits)
 	}
 	s.activeSession = session
 	s.artifacts = nil
@@ -258,9 +251,6 @@ func (s *Slot) SetModel(ref string) error {
 		return err
 	}
 	s.mu.Lock()
-	if s.model != ref && s.current == nil {
-		s.counters = Counters{}
-	}
 	s.model, s.binding = ref, binding
 	s.mu.Unlock()
 	return nil
@@ -291,26 +281,10 @@ func (s *Slot) History() []core.Message { return s.session.History() }
 // RestoreHistory replaces the conversation history of the slot with a saved
 // one, so a run picks the slot up where the last one left off. Call it before
 // the first task of the slot: the session is only read on the slot goroutine.
-func (s *Slot) RestoreHistory(history []core.Message) {
-	s.session.SetHistory(history)
-	s.mu.Lock()
-	s.counters.ContextUsed = core.MessagesTokens(history)
-	s.counters.ContextModel = s.model
-	s.mu.Unlock()
-}
+func (s *Slot) RestoreHistory(history []core.Message) { s.session.SetHistory(history) }
 
 // Budget returns the token allowance of the slot.
-func (s *Slot) Budget() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.limits != nil {
-		if s.limits.Unlimited {
-			return 0
-		}
-		return s.limits.SessionTokens
-	}
-	return s.budget
-}
+func (s *Slot) Budget() int { return s.budget }
 
 // Spent returns the tokens the slot has spent so far.
 func (s *Slot) Spent() int {
@@ -338,7 +312,6 @@ func (s *Slot) addTokens(n int) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.spend += n
-	s.counters.TaskSpent += n
 	return s.spend
 }
 

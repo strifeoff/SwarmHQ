@@ -197,7 +197,6 @@ type Server struct {
 	contour        string
 	assets         fs.FS
 
-	repoMu  sync.Mutex
 	mu      sync.Mutex
 	locks   map[string]chan struct{}
 	writers map[string]*sseWriter
@@ -266,26 +265,16 @@ func New(opts Options) (*Server, error) {
 	if s.contour == "" {
 		s.contour = buildinfo.DefaultContour
 	}
-	s.bindChatSlots()
-	s.watchNotify()
-	return s, nil
-}
-
-// Reattach the chat stream after editing a team, including newly created
-// slots. Preserve active locks when an existing role is edited.
-func (s *Server) bindChatSlots() {
-	for _, role := range s.project.Roles() {
-		slot, ok := s.project.Slot(role)
+	for _, role := range opts.Project.Roles() {
+		slot, ok := opts.Project.Slot(role)
 		if !ok {
 			continue
 		}
-		s.mu.Lock()
-		if _, ok := s.locks[role]; !ok {
-			s.locks[role] = make(chan struct{}, 1)
-		}
-		s.mu.Unlock()
+		s.locks[role] = make(chan struct{}, 1)
 		slot.SetStreamer(s.streamer(role))
 	}
+	s.watchNotify()
+	return s, nil
 }
 
 // Token returns the session token the API requires.
@@ -326,8 +315,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/role-library", s.handleSaveRoleLibrary)
 	mux.HandleFunc("GET /api/dialogs", s.handleGetDialogs)
 	mux.HandleFunc("POST /api/dialogs", s.handleSaveDialogs)
-	mux.HandleFunc("GET /api/repo", s.handleRepo)
-	mux.HandleFunc("POST /api/repo", s.handleRepo)
 	mux.HandleFunc("GET /api/projects", s.handleGetProjects)
 	mux.HandleFunc("POST /api/projects", s.handleAddProject)
 	mux.HandleFunc("POST /api/projects/select", s.handleSelectProject)
@@ -416,7 +403,7 @@ func describe(err error) string {
 	case errors.Is(err, core.ErrStepLimit):
 		return "модель слишком долго вызывала инструменты, лимит шагов исчерпан"
 	case errors.Is(err, orchestr.ErrBudgetExceeded):
-		return "Исчерпан бюджет токенов роли. Проверьте лимиты задачи и сессии в настройках роли."
+		return "исчерпан бюджет токенов слота"
 	default:
 		return err.Error()
 	}
