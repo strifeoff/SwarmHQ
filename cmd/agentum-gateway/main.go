@@ -19,6 +19,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8787", "loopback HTTP listener behind Caddy")
+	health := flag.Bool("healthcheck", false, "check the loopback HTTP service and exit")
 	dir := flag.String("state", ".gateway", "private storage if AGENTUM_DATABASE_URL is unset")
 	group := flag.String("group", "default", "isolated sharing group")
 	kind := flag.String("kind", "", "client or node")
@@ -26,6 +27,22 @@ func main() {
 	revoke := flag.String("revoke", "", "revoke a client/node ID")
 	foreman := flag.String("foreman", "", "optional model for /v1 orchestrator (node/provider/model)")
 	flag.Parse()
+	host, _, err := net.SplitHostPort(*addr)
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		log.Fatal("use a loopback address and a TLS reverse proxy")
+	}
+	if *health {
+		client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Get("http://" + *addr + "/health")
+		if err != nil {
+			log.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			log.Fatal(resp.Status)
+		}
+		return
+	}
 	s, err := gateway.Open(*dir, os.Getenv("AGENTUM_DATABASE_URL"))
 	if err != nil {
 		log.Fatal(err)
@@ -43,10 +60,6 @@ func main() {
 			fmt.Println(token)
 		}
 		return
-	}
-	host, _, err := net.SplitHostPort(*addr)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
-		log.Fatal("use a loopback address and a TLS reverse proxy")
 	}
 	gw := gateway.New(s)
 	gw.Foreman = *foreman

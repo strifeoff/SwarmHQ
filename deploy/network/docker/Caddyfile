@@ -1,0 +1,19 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$AGENTUM_SITE:static-page.ru} {
+	@agentum path /health /v1/models /v1/chat/completions /api/nodes /api/usage /api/node/*
+	handle @agentum {
+		request_body {
+			max_size 8MiB
+		}
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		respond 404
+	}
+}

@@ -157,6 +157,7 @@ function dismissModal(id) {
     case "model-modal": return closeRoleModel();
     case "settings-modal": return closeSettings();
     case "project-modal": return closeProjectModal();
+    case "repo-modal": return el("repo-modal").classList.add("hidden");
     case "provider-modal": return el("provider-modal").classList.add("hidden");
     case "provider-edit-modal": return closeProviderEdit();
   }
@@ -279,14 +280,13 @@ function renderRoleStrip(view) {
     card.appendChild(node("span", "role-card-title", role.name + (role.main ? " ★" : "")));
     card.appendChild(node("span", "role-card-model muted", role.model || "модель не выбрана"));
     if (role.status) {
-      const word = role.status === "online" ? "Online" : role.status === "steady" ? "Steady" : "Offline";
+      const word = role.status === "online" ? "Online" : role.status === "steady" ? "Проверить" : "Offline";
       const st = node("span", "role-card-status " + role.status, word);
       if (role.statusNote) st.title = role.statusNote;
       card.appendChild(st);
     }
-    if (role.busy) {
-      card.appendChild(node("span", "role-card-busy", "занят" + (role.running ? " · " + role.running : "")));
-    }
+    card.appendChild(roleCounters(role, false));
+    if (watching) el("drawer-counters").replaceChildren(roleCounters(role, true));
     card.addEventListener("click", () => {
       // Tapping the card of the role already watched shuts the drawer.
       if (state.drawerRole === role.name) closeRoleDrawer();
@@ -618,7 +618,7 @@ function drawerBody(kind, data) {
       return data.task || "";
     case "tokens_used": {
       const line = (data.prompt || "?") + " → " + (data.completion || "?");
-      return data.spent ? line + " · всего " + data.spent + " из " + (data.budget || "?") : line;
+      return data.spent ? line + " · всего " + tokenCount(Number(data.spent)) + " / " + budgetText(Number(data.budget)) : line;
     }
     case "budget_exceeded":
       return (data.spent || "?") + " из " + (data.budget || "?") + " токенов";
@@ -804,7 +804,7 @@ async function fetchProviderModels() {
       names = data.models || [];
     }
     if (!names.length) {
-      status.textContent = "сервер не назвал ни одной модели";
+      status.textContent = cfg.network ? "Нет узлов с доступными моделями" : "Сервер ответил, но список пуст. Загрузите модель на сервере и повторите поиск.";
       return;
     }
     cfg.models = names;
@@ -1068,6 +1068,7 @@ async function openRoleEditor(index, fromPicker) {
     tools: existing ? (existing.tools || []).slice() : [],
     main: existing ? !!existing.main : false,
     reasoning: existing ? existing.reasoning || "" : "",
+    limits: existing?.limits,
   };
   el("role-title").textContent = existing ? "Роль «" + existing.name + "»" : "Новая роль";
   el("role-delete").classList.toggle("hidden", !existing);
@@ -1157,10 +1158,10 @@ async function addRoleFromLibrary(role) {
   status.textContent = "добавляю…";
   const roles = state.roles
     .filter((item) => !item.readOnly)
-    .map((item) => ({ name: item.name, model: item.model, system: item.system, tools: item.tools, main: !!item.main, reasoning: item.reasoning || "" }));
+    .map((item) => ({ name: item.name, model: item.model, system: item.system, tools: item.tools, main: !!item.main, limits: item.limits, reasoning: item.reasoning || "" }));
   roles.push({
     name: role.name, model: role.model || "", system: role.system || "",
-    tools: role.tools || [], main: false,
+    tools: role.tools || [], main: false, limits: role.limits, reasoning: role.reasoning || "",
   });
   // A team without a main role cannot take questions, so the first card
   // becomes the main one — the server promotes it too, and keeping the copy
@@ -1207,6 +1208,7 @@ async function openRoleLibEditor(index) {
     tools: existing ? (existing.tools || []).slice() : [],
     main: false,
     reasoning: existing ? existing.reasoning || "" : "",
+    limits: existing?.limits,
   };
   el("role-title").textContent = existing ? "Роль библиотеки «" + existing.name + "»" : "Новая роль в библиотеку";
   el("role-delete").classList.toggle("hidden", !existing);
@@ -1227,10 +1229,11 @@ async function saveLibraryRole() {
     el("role-status").textContent = "укажите название роли";
     return;
   }
+  if (!readRoleLimits(roleDraft)) return;
   roleDraft.name = name;
   roleDraft.system = el("role-system").value.trim();
   const roles = roleLibCache.map((role) => ({
-    name: role.name, model: role.model || "", system: role.system || "", tools: role.tools || [], reasoning: role.reasoning || "",
+    name: role.name, model: role.model || "", system: role.system || "", tools: role.tools || [], limits: role.limits, reasoning: role.reasoning || "",
   }));
   const at = roleLibEdit >= 0 ? roleLibEdit : -1;
   if (at >= 0) roles[at] = roleDraft;
@@ -1255,7 +1258,7 @@ async function deleteLibraryRole(index) {
   if (!confirm("Убрать роль «" + role.name + "» из библиотеки?")) return;
   const roles = roleLibCache
     .filter((_, at) => at !== index)
-    .map((entry) => ({ name: entry.name, model: entry.model || "", system: entry.system || "", tools: entry.tools || [], reasoning: entry.reasoning || "" }));
+    .map((entry) => ({ name: entry.name, model: entry.model || "", system: entry.system || "", tools: entry.tools || [], limits: entry.limits, reasoning: entry.reasoning || "" }));
   try {
     await api("/api/role-library", { method: "POST", body: { roles: roles } });
     roleLibCache = roles;
@@ -1267,6 +1270,7 @@ async function deleteLibraryRole(index) {
 
 // fillRoleForm writes the draft into the editor fields.
 function fillRoleForm() {
+  fillRoleLimits(roleDraft, roleLibMode ? null : state.roles[roleEdit]);
   el("role-name").value = roleDraft.name;
   el("role-system").value = roleDraft.system;
 }
@@ -1297,12 +1301,13 @@ async function saveRole() {
     el("role-status").textContent = "эту роль задаёт спецификация проекта: она только для чтения";
     return;
   }
+  if (!readRoleLimits(roleDraft)) return;
   roleDraft.name = name;
   roleDraft.system = el("role-system").value.trim();
   const roles = state.roles
     .filter((role) => !role.readOnly)
     .map((role) => ({
-      name: role.name, model: role.model, system: role.system, tools: role.tools, main: !!role.main, reasoning: role.reasoning || "",
+      name: role.name, model: role.model, system: role.system, tools: role.tools, main: !!role.main, limits: role.limits, reasoning: role.reasoning || "",
     }));
   const at = roleEdit >= 0 ? liveRoleIndex(roleEdit) : -1;
   if (at >= 0) roles[at] = roleDraft;
@@ -1314,15 +1319,18 @@ async function saveRole() {
       : "нужна ровно одна главная роль: отметьте её галочкой";
     return;
   }
-  // The team of the open chat takes the saved card, so the chat keeps its own.
   const dialog = currentDialog();
-  if (Array.isArray(dialog.roles)) {
-    dialog.roles = roles;
-    saveDialogs();
-  }
   el("role-status").textContent = "сохраняю…";
   try {
-    await api("/api/roles", { method: "POST", body: { roles: roles } });
+    const saved = await api("/api/roles", { method: "POST", body: { roles } });
+    dialog.roles = roles;
+    saveDialogs();
+    if (!saved.applied) {
+      el("role-status").textContent = saved.note;
+      return;
+    }
+    closeRoleEditor();
+    await refresh();
   } catch (err) {
     el("role-status").textContent = err.message;
   }
@@ -1341,7 +1349,7 @@ async function deleteRole() {
   const live = state.roles.filter((role) => !role.readOnly);
   const roles = live
     .filter((_, index) => index !== liveRoleIndex(roleEdit))
-    .map((role) => ({ name: role.name, model: role.model, system: role.system, tools: role.tools, main: !!role.main, reasoning: role.reasoning || "" }));
+    .map((role) => ({ name: role.name, model: role.model, system: role.system, tools: role.tools, main: !!role.main, limits: role.limits, reasoning: role.reasoning || "" }));
   // The team of the open chat loses the deleted card, so the chat keeps its own.
   const dialog = currentDialog();
   if (Array.isArray(dialog.roles)) {
@@ -1350,7 +1358,13 @@ async function deleteRole() {
   }
   el("role-status").textContent = "удаляю…";
   try {
-    await api("/api/roles", { method: "POST", body: { roles: roles } });
+    const saved = await api("/api/roles", { method: "POST", body: { roles } });
+    if (!saved.applied) {
+      el("role-status").textContent = saved.note;
+      return;
+    }
+    closeRoleEditor();
+    await refresh();
   } catch (err) {
     el("role-status").textContent = err.message;
   }
@@ -1793,7 +1807,7 @@ async function renderRolesList() {
       const actions = node("div", "set-card-actions");
       const edit = node("button", "ghost", "Изменить");
       edit.type = "button";
-      edit.title = "изменить модель, инструменты и промпт роли";
+      edit.title = "Настроить контекст, бюджет, инструменты и промпт роли";
       edit.addEventListener("click", () => {
         closeSettings();
         openRoleEditor(index);
@@ -2242,9 +2256,13 @@ async function loadProviderModels(cfg, chipsBox, statusEl) {
     const body = { endpoint: cfg.endpoint.trim(), apiKeyEnv: cfg.apiKeyEnv.trim(), provider: cfg.name.trim(), auth: cfg.auth || "" };
     if (cfg.keyDirty) body.apiKey = cfg.apiKey;
     const data = await api("/api/providers/models", { method: "POST", body: body });
-    cfg.models = Array.isArray(data.models) ? data.models : [];
+    if (!Array.isArray(data.models) || !data.models.length) {
+      statusEl.textContent = "Сервер доступен, список моделей пуст. Запустите модель на сервере и повторите поиск. Сохранённые модели оставлены.";
+      return;
+    }
+    cfg.models = data.models;
     renderModelChips(chipsBox, cfg);
-    statusEl.textContent = cfg.models.length ? "загружено моделей: " + cfg.models.length : "сервер не вернул моделей";
+    statusEl.textContent = "загружено моделей: " + cfg.models.length;
   } catch (err) {
     statusEl.textContent = err.message;
   }
@@ -2353,7 +2371,7 @@ function cleanRoleCard(role) {
     system: role.system || "",
     tools: Array.isArray(role.tools) ? role.tools.slice() : [],
     main: !!role.main,
-    reasoning: role.reasoning || "",
+    limits: role.limits, reasoning: role.reasoning || "",
   };
 }
 
@@ -2425,7 +2443,7 @@ function liveTeam() {
 function teamKey(roles) {
   if (!Array.isArray(roles)) return "";
   return JSON.stringify(roles.map(cleanRoleCard).filter(Boolean).map((card) => [
-    card.name, card.model, card.system, card.tools.slice().sort(), card.main, card.reasoning,
+    card.name, card.model, card.system, card.tools.slice().sort(), card.main, card.reasoning, { ...defaultRoleLimits, ...card.limits },
   ]));
 }
 

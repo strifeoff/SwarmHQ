@@ -59,6 +59,7 @@ func TestOpenReportsAnUnreachableHost(t *testing.T) {
 func TestRootFallsBackToTheConfiguredRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ws := &Workspace{cfg: Config{Root: "~/proj"}}
 	if got, want := ws.Root(), filepath.Join(home, "proj"); got != want {
 		t.Errorf("Root() = %q, want %q", got, want)

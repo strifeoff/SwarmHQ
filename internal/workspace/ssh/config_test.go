@@ -131,6 +131,7 @@ func TestConfigValidate(t *testing.T) {
 func TestExpandHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if got := expandHome("~"); got != home {
 		t.Errorf("expandHome(~) = %q, want %q", got, home)
 	}

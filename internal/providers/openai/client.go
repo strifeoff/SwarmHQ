@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentum/internal/core"
@@ -59,6 +61,8 @@ type wireUsage struct {
 }
 
 type Client struct {
+	windowMu      sync.RWMutex
+	windows       map[string]int
 	base          string
 	apiKeyEnv     string
 	apiKeyFunc    func() string
@@ -228,10 +232,27 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 	return nil
 }
 
+// Model catalogs differ in how they encode optional limits. Invalid
+// metadata must not prevent the provider from listing its models.
+type contextNumber int
+
+func (n *contextNumber) UnmarshalJSON(b []byte) error {
+	v, err := strconv.Atoi(strings.Trim(string(b), "\""))
+	if err == nil && v >= 1024 && v <= 10000000 {
+		*n = contextNumber(v)
+	}
+	return nil
+}
 func (c *Client) Models(ctx context.Context) ([]string, error) {
 	var result struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID            string        `json:"id"`
+			Context       contextNumber `json:"context_length"`
+			MaxContext    contextNumber `json:"max_context_length"`
+			MaxModel      contextNumber `json:"max_model_len"`
+			ContextWindow contextNumber `json:"context_window"`
+			Nctx          contextNumber `json:"n_ctx"`
+			MaxPosition   contextNumber `json:"max_position_embeddings"`
 		} `json:"data"`
 	}
 	if err := c.request(ctx, http.MethodGet, "/models", nil, &result); err != nil {
@@ -240,14 +261,31 @@ func (c *Client) Models(ctx context.Context) ([]string, error) {
 	if result.Data == nil {
 		return nil, errors.New("openai: missing model list")
 	}
+	windows := map[string]int{}
 	ids := make([]string, len(result.Data))
 	for i, m := range result.Data {
 		if m.ID == "" {
 			return nil, errors.New("openai: missing model ID")
 		}
 		ids[i] = m.ID
+		for _, n := range []contextNumber{m.Nctx, m.MaxModel, m.Context, m.ContextWindow, m.MaxContext, m.MaxPosition} {
+			if n > 0 {
+				windows[m.ID] = int(n)
+				break
+			}
+		}
 	}
+	c.windowMu.Lock()
+	c.windows = windows
+	c.windowMu.Unlock()
 	return ids, nil
+}
+
+// ContextSize returns metadata cached by the ordinary model health probe.
+func (c *Client) ContextSize(id string) int {
+	c.windowMu.RLock()
+	defer c.windowMu.RUnlock()
+	return c.windows[id]
 }
 
 // Chat requests a whole reply. It reuses ChatStream, so both paths share

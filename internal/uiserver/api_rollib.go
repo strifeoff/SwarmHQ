@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"agentum/internal/agentlog"
+	"agentum/internal/core"
 	"agentum/internal/roles"
 	"agentum/internal/rollib"
 )
@@ -30,11 +31,12 @@ func (s *Server) roleLibraryPath() string {
 // libraryRoleView is one catalog entry as the interface shows it: the stored
 // definition without the main flag, which belongs to the chat, not the catalog.
 type libraryRoleView struct {
-	Name      string   `json:"name"`
-	Model     string   `json:"model"`
-	System    string   `json:"system"`
-	Tools     []string `json:"tools"`
-	Reasoning string   `json:"reasoning,omitempty"`
+	Limits    *core.RoleLimits `json:"limits,omitempty"`
+	Name      string           `json:"name"`
+	Model     string           `json:"model"`
+	System    string           `json:"system"`
+	Tools     []string         `json:"tools"`
+	Reasoning string           `json:"reasoning,omitempty"`
 }
 
 // roleLibraryResponse is the payload of /api/role-library.
@@ -69,6 +71,7 @@ func (s *Server) handleGetRoleLibrary(w http.ResponseWriter, _ *http.Request) {
 			System:    role.System,
 			Tools:     role.Tools,
 			Reasoning: role.Reasoning,
+			Limits:    role.Limits,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -113,6 +116,7 @@ func (s *Server) handleSaveRoleLibrary(w http.ResponseWriter, r *http.Request) {
 			System:    strings.TrimSpace(form.System),
 			Tools:     form.Tools,
 			Reasoning: strings.TrimSpace(form.Reasoning),
+			Limits:    form.Limits,
 		})
 	}
 	if err := doc.Validate(); err != nil {

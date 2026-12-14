@@ -214,12 +214,34 @@ func TestTwoNodesAndForeman(t *testing.T) {
 	}
 }
 
+func TestRejectMisplacedKeysBeforeContact(t *testing.T) {
+	var contacted atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		contacted.Store(true)
+	}))
+	defer server.Close()
+	m := newManager(t, server.URL)
+	cfg := m.View(t.Context()).Config
+	cfg.Mode, cfg.URL = "client", server.URL
+	for _, wrong := range []string{"sk-strata-example", "ag_node_example"} {
+		cfg.ClientKey = wrong
+		if m.Test(t.Context(), cfg) == nil || m.Save(cfg) == nil {
+			t.Fatal("wrong client key accepted")
+		}
+	}
+	cfg.Mode, cfg.NodeKey = "node", "ag_client_example"
+	cfg.Shares = []mesh.Model{{ID: "Strata/worker"}}
+	if m.Test(t.Context(), cfg) == nil || m.Save(cfg) == nil || contacted.Load() {
+		t.Fatal("wrong credentials accepted or forwarded")
+	}
+}
+
 func TestRejectUnsafeConfiguration(t *testing.T) {
 	m := newManager(t, "https://outside.invalid")
 	if m.Rules().Enabled || m.View(t.Context()).Config.Mode != "local" {
 		t.Fatal("network must be opt-in")
 	}
-	cfg := network.Config{URL: "http://outside.invalid", Mode: "client", ClientKey: "test", Routing: orchestr.Routing{Max: 1, Preference: "баланс"}}
+	cfg := network.Config{URL: "http://outside.invalid", Mode: "client", ClientKey: "ag_client_test", Routing: orchestr.Routing{Max: 1, Preference: "баланс"}}
 	if m.Save(cfg) == nil {
 		t.Fatal("plain HTTP outside loopback")
 	}
@@ -227,7 +249,7 @@ func TestRejectUnsafeConfiguration(t *testing.T) {
 	cfg.Mode = "node"
 	cfg.Device = "PC"
 	cfg.Limit = 1
-	cfg.NodeKey = "nodekey"
+	cfg.NodeKey = "ag_node_test"
 	cfg.Shares = []mesh.Model{{ID: "Strata/worker"}}
 	if m.Save(cfg) == nil {
 		t.Fatal("shared external provider")

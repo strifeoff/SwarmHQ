@@ -141,6 +141,9 @@ func (m *Manager) run(ctx context.Context, c Config) {
 			for _, offer := range c.Shares {
 				for _, found := range items {
 					if found.ID == offer.ID {
+						if found.Context > 0 && (offer.Context == 0 || found.Context < offer.Context) {
+							offer.Context = found.Context
+						}
 						available = append(available, offer)
 						break
 					}

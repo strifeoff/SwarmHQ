@@ -97,10 +97,10 @@ func (t *team) ChatStreamUsage(ctx context.Context, ref string, msgs []core.Mess
 func (g *Gateway) orchestrate(ctx context.Context, p Principal, msgs []core.Message, emit emitFunc) (openai.Usage, error) {
 	t := &team{g: g, p: p}
 	model := mesh.Prefix + g.Foreman
-	main := orchestr.SlotSpec{Role: orchestr.OrchestratorRole, Main: true, Model: model, BudgetTokens: 200000, System: "Ты Прораб. Доступны роли worker1, worker2, worker3 и worker4. Для каждой делегации явно указывай node и model из каталога, иначе используется твоя модель. Собирай результаты и дай пользователю итоговый ответ."}
+	main := orchestr.SlotSpec{Role: orchestr.OrchestratorRole, Main: true, Model: model, System: "Ты Прораб. Доступны роли worker1, worker2, worker3 и worker4. Для каждой делегации явно указывай node и model из каталога, иначе используется твоя модель. Собирай результаты и дай пользователю итоговый ответ."}
 	specs := []orchestr.SlotSpec{main}
 	for i := 1; i <= 4; i++ {
-		specs = append(specs, orchestr.SlotSpec{Role: fmt.Sprintf("worker%d", i), Model: model, BudgetTokens: 200000})
+		specs = append(specs, orchestr.SlotSpec{Role: fmt.Sprintf("worker%d", i), Model: model})
 	}
 	project, err := orchestr.NewProject(orchestr.Options{Provider: t, Network: t, Slots: specs})
 	if err != nil {

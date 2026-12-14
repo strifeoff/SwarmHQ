@@ -171,6 +171,7 @@ func (p *Project) newSlot(spec SlotSpec) (*Slot, error) {
 		binding:   model,
 		reasoning: spec.Reasoning,
 		budget:    spec.BudgetTokens,
+		limits:    spec.Limits,
 		workspace: spec.Workspace,
 		journal:   p.journal,
 		queue:     make(chan *Task, slotQueue),
@@ -329,6 +330,7 @@ func (p *Project) SetRoles(specs []SlotSpec) error {
 			}
 			built = append(built, next)
 			next.session.SetHistory(old.History())
+			next.spend = old.Spent()
 			plans = append(plans, plan{spec: spec, old: old, next: next})
 		}
 	}
@@ -343,6 +345,9 @@ func (p *Project) SetRoles(specs []SlotSpec) error {
 		slot := pl.next
 		if slot == nil {
 			slot = pl.old
+			slot.mu.Lock()
+			slot.limits = pl.spec.Limits
+			slot.mu.Unlock()
 		}
 		p.byRole[pl.spec.Role] = slot
 		if pl.old != nil && pl.next != nil {

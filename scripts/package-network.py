@@ -1,0 +1,127 @@
+"""Build clean portable archives from scripts/build-network.ps1 output.
+
+Never copy a workspace or a live installation into a distributable.
+"""
+import argparse
+import subprocess
+import tempfile
+import hashlib
+import io
+import json
+from pathlib import Path
+import stat
+import tarfile
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "build" / "network-dist" / "static-page"
+BIN = DIST / "bin"
+DEPLOY = ROOT / "deploy" / "network" / "docker"
+MODEL = "qwen4-35b-a3b-ud-q4_k_xl"
+PROVIDER = "STRATA"
+SETTINGS = {
+    "model": f"{PROVIDER}/{MODEL}",
+    "providers": [{"name": PROVIDER, "endpoint": "http://127.0.0.1:47831/v1", "models": [MODEL]}],
+}
+ROLES = {
+    "version": 1,
+    "roles": [
+        {"name": "Прораб", "main": True, "system": "Составляй план, поручай исполнителям части работы и проверяй результаты. Дай пользователю итоговый ответ."},
+        {"name": "Кодер", "system": "Решай порученные задачи разработки и объясняй решения."},
+        {"name": "Проверяющий", "system": "Проверяй решения, указывай ошибки и предлагай тесты."},
+    ],
+}
+
+
+def text(path):
+    return path.read_text(encoding="utf-8").encode("utf-8")
+
+
+def json_bytes(data):
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def archive(path, files):
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path, "w") as out:
+            for name, (payload, mode) in files.items():
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | mode) << 16
+                out.writestr(entry, payload, compress_type=zipfile.ZIP_DEFLATED)
+        with zipfile.ZipFile(path) as test:
+            if test.testzip() is not None or set(test.namelist()) != set(files):
+                raise ValueError(f"Invalid archive {path}")
+    else:
+        with tarfile.open(path, "w:gz") as out:
+            for name, (payload, mode) in files.items():
+                entry = tarfile.TarInfo(name)
+                entry.size, entry.mode = len(payload), mode
+                out.addfile(entry, io.BytesIO(payload))
+        with tarfile.open(path, "r:gz") as test:
+            for name, (payload, mode) in files.items():
+                if test.getmember(name).mode != mode or test.extractfile(name).read() != payload:
+                    raise ValueError(f"Invalid member {name}")
+    print(path.name)
+    return hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name
+
+
+def desktop():
+    files = {
+        "settings.json": (json_bytes(SETTINGS), 0o600),
+        "roles.json": (json_bytes(ROLES), 0o600),
+        "README.md": (text(ROOT / "docs" / "network.md"), 0o644),
+        "GitHub.md": (text(ROOT / "docs" / "github.md"), 0o644),
+        "Agentum.exe": ((BIN / "Agentum.exe").read_bytes(), 0o755),
+        "Start.cmd": (b'@echo off\r\ncd /d "%~dp0"\r\n"Agentum.exe" -workspace .\r\n', 0o755),
+    }
+    return archive(DIST / "Agentum-windows-amd64.zip", {"Agentum/" + k: v for k, v in files.items()})
+
+
+def docker(*args):
+    subprocess.run(["docker", *args], check=True)
+
+
+def images():
+    # Build with just the static Linux binary. Never send the repository, .env,
+    # credentials or local application state to the Docker daemon.
+    source = "caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+    proxy = "agentum-static-page-caddy:2.11.9"
+    gateway = "agentum-static-page-gateway:1"
+    if subprocess.run(["docker", "image", "inspect", source], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        docker("pull", "--platform=linux/amd64", source)
+    docker("tag", source, proxy)
+    with tempfile.TemporaryDirectory(dir=DIST) as folder:
+        ctx = Path(folder)
+        (ctx / "Dockerfile").write_bytes(text(DEPLOY / "Dockerfile"))
+        (ctx / "agentum-gateway").write_bytes((BIN / "agentum-gateway").read_bytes())
+        docker("build", "--platform=linux/amd64", "--network=none", "-t", gateway, str(ctx))
+        docker("image", "save", "--platform=linux/amd64", "-o", str(ctx / "images.tar"), gateway, proxy)
+        (ctx / "images.tar").replace(DIST / "images.tar")
+
+
+def server():
+    files = {"images.tar": ((DIST / "images.tar").read_bytes(), 0o600)}
+    for name in ("deploy.sh", "compose.yaml", "Caddyfile", ".env.example"):
+        files[name] = (text(DEPLOY / name), 0o755 if name.endswith(".sh") else 0o644)
+    files["README.md"] = (text(ROOT / "docs" / "network.md"), 0o644)
+    checksums = [hashlib.sha256(data).hexdigest() + "  " + name for name, (data, _) in files.items()]
+    files["SHA256SUMS"] = (("\n".join(checksums) + "\n").encode("ascii"), 0o644)
+    return archive(DIST / "Agentum-VPS-ubuntu-amd64.tar.gz", {"Agentum-VPS/" + k: v for k, v in files.items()})
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--desktop-only", action="store_true", help="package the Windows desktop (default)")
+    mode.add_argument("--include-gateway", action="store_true", help="also export Linux Docker images and VPS files")
+    args = parser.parse_args()
+    hashes = [desktop()]
+    if args.include_gateway:
+        images()
+        hashes.append(server())
+    elif (DIST / "Agentum-VPS-ubuntu-amd64.tar.gz").exists():
+        previous = DIST / "Agentum-VPS-ubuntu-amd64.tar.gz"
+        hashes.append(hashlib.sha256(previous.read_bytes()).hexdigest() + "  " + previous.name)
+    (DIST / "SHA256SUMS").write_bytes(("\n".join(hashes) + "\n").encode("ascii"))

@@ -119,8 +119,8 @@ function fillNetwork(data) {
   for (const k of netRules) netField(k).checked = c.routing[k];
   netField("max").value = c.routing.max || 4;
   netField("preference").value = c.routing.preference || "баланс";
-  netField("client-key").placeholder = data.hasClient ? "Ключ сохранён" : "Ключ клиента";
-  netField("node-key").placeholder = data.hasNode ? "Ключ сохранён" : "Ключ устройства";
+  netField("client-key").placeholder = data.hasClient ? "Ключ сохранён" : "ag_client_…";
+  netField("node-key").placeholder = data.hasNode ? "Ключ сохранён" : "ag_node_…";
   netField("pins").replaceChildren();
   for (const role of state.roles.filter(r => !r.main && r.name !== state.main)) {
     const input = netCheck(netField("pins"), role.name + " · " + role.model, c.routing.pins?.[role.name]);
@@ -215,7 +215,7 @@ netField("discover").onclick = async () => {
     const data = await api("/api/network/discover");
     if (generation !== netGeneration) return;
     drawShares(data.models || [], readShares());
-    netField("found").textContent = [data.models?.length ? "Найдено " + data.models.length : "Моделей нет. Проверьте адрес 127.0.0.1 в разделе провайдеров и перезапустите Agentum.", ...(data.notes || [])].join(" · ");
+    netField("found").textContent = [data.models?.length || data.notes?.length ? "Найдено " + (data.models?.length || 0) : "Нет локальных провайдеров. Укажите адрес 127.0.0.1 в разделе провайдеров и перезапустите Agentum.", ...(data.notes || [])].join(" · ");
   } catch (e) { netField("found").textContent = e.message; }
 };
 netField("pause").onclick = async () => {

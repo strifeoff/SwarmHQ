@@ -72,17 +72,22 @@ func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Mes
 	// The reasoning effort of the role rides the request context: the
 	// provider clients fold it into their wire format.
 	ctx = core.WithReasoning(ctx, s.Reasoning())
-	if spent := s.Spent(); spent >= s.budget {
-		s.journal.Record(s.role, agentlog.KindBudgetExceeded, map[string]string{
-			"spent": fmt.Sprint(spent), "budget": fmt.Sprint(s.budget),
-		})
-		return fmt.Errorf("%w: slot %s spent %d of %d tokens", ErrBudgetExceeded, s.role, spent, s.budget)
+	if err := s.checkBudget(); err != nil {
+		return err
+	}
+	messages, err := s.prepareContext(target, messages, tools)
+	if err != nil {
+		return err
 	}
 	if onEvent == nil {
 		onEvent = func(core.StreamEvent) error { return nil }
 	}
 	prompt := core.MessagesTokens(messages)
 	var reply strings.Builder
+	s.mu.Lock()
+	initial := s.counters.ContextUsed
+	track := s.limits != nil
+	s.mu.Unlock()
 	var exact *openai.Usage
 	forward := func(ev core.StreamEvent) error {
 		if strings.HasPrefix(target, mesh.Prefix) && ev.Kind == core.EventToolCall && ev.Name != "" {
@@ -98,20 +103,33 @@ func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Mes
 			}
 		}
 		accumulate(&reply, ev)
+		if track {
+			s.mu.Lock()
+			s.counters.ContextUsed = initial + core.EstimateTokens(reply.String())
+			s.mu.Unlock()
+		}
 		return onEvent(ev)
 	}
-	err := s.proj.provider.ChatStreamUsage(ctx, target, messages, tools, forward, func(u openai.Usage) { exact = &u })
+	err = s.proj.provider.ChatStreamUsage(ctx, target, messages, tools, forward, func(u openai.Usage) { exact = &u })
 	used, completion := prompt, core.EstimateTokens(reply.String())
 	if exact != nil {
 		used, completion = exact.PromptTokens, exact.CompletionTokens
 	}
+	s.mu.Lock()
+	if s.limits != nil {
+		s.counters.ContextUsed = initial + completion
+		if used > 0 && exact != nil {
+			s.counters.ContextUsed = used + completion
+		}
+	}
+	s.mu.Unlock()
 	spent := s.addTokens(used + completion)
 	s.journal.Record(s.role, agentlog.KindTokensUsed, map[string]string{
 		"model":      target,
 		"prompt":     fmt.Sprint(used),
 		"completion": fmt.Sprint(completion),
 		"spent":      fmt.Sprint(spent),
-		"budget":     fmt.Sprint(s.budget),
+		"budget":     fmt.Sprint(s.Budget()),
 	})
 	return err
 }
