@@ -2,6 +2,7 @@ package appwindow
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -48,7 +49,7 @@ func TestFindOnDarwin(t *testing.T) {
 // without administrator rights land.
 func TestFindChromeOnDarwinChecksTheBundle(t *testing.T) {
 	paths := chromePaths("darwin")
-	if len(paths) < 1 || !filepath.IsAbs(paths[0]) {
+	if len(paths) < 1 || !path.IsAbs(filepath.ToSlash(paths[0])) {
 		t.Fatalf("chromePaths(darwin) = %v", paths)
 	}
 	want := filepath.Join("/Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome")

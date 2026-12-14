@@ -1008,3 +1008,28 @@ button.primary:active { filter: brightness(.95); }
   .dialog-item:hover,
   .role-picker-item:hover { transform: none; }
 }
+
+/* Role context and spend are independent measurements. */
+#roles .role-card:not(.add) { width: 248px; gap: 3px; padding: 8px 12px 10px; }
+.role-counters { display: grid; width: 100%; gap: 2px; margin-top: 3px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.counter-line, .token-track { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.counter-line > :last-child { text-align: right; overflow-wrap: anywhere; }
+.counter-line.running { color: var(--ok); }
+.token-track { font-size: 10px; color: var(--muted); line-height: 1.15; }
+.token-track progress { flex: 1; width: 0; height: 5px; appearance: none; border: 0; overflow: hidden; border-radius: 6px; background: var(--line); accent-color: var(--accent); }
+.token-track progress::-webkit-progress-bar { background: var(--line); }
+.token-track progress::-webkit-progress-value { background: var(--accent); border-radius: 6px; }
+.token-track progress.hot::-webkit-progress-value { background: var(--warn); }
+.role-counters.detailed { display: grid; gap: 5px; font-size: 12px; padding: 10px; background: var(--panel-2); border-radius: 8px; }
+#role-modal .modal-box { max-width: 800px; }
+#limits-model { font-size: 12px; margin: 8px 0 12px; overflow-wrap: anywhere; }
+.role-limits { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,340px),1fr)); gap: 10px; margin: 10px 0 14px; }
+.role-limits section { display: grid; align-content: start; gap: 8px; padding: 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.role-limits h3 { margin: 0 0 2px; font-size: 13px; }
+.role-limits label { display: flex; gap: 8px; align-items: center; cursor: pointer; font-size: 12px; }
+.role-limits input[type=checkbox] { margin: 0; accent-color: var(--accent); }
+.role-limits input[type=number] { width: 116px; padding: 5px 7px; text-align: right; font-variant-numeric: tabular-nums; }
+.role-limits input:disabled { opacity: .63; }
+.role-limits .muted { font-size: 11px; }
+.limit-pair { justify-content: space-between; }
+#role-modal .modal-actions { position: sticky; bottom: -12px; margin: 0 -12px -12px; padding: 12px; background: var(--panel); border-top: 1px solid var(--line); z-index: 1; }

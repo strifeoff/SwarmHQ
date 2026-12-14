@@ -26,6 +26,9 @@ import (
 	"agentum/internal/providers/usage"
 )
 
+// DefaultGateway is an optional release preset. A fresh install is always offline.
+var DefaultGateway string
+
 type Config struct {
 	Mode       string           `json:"mode"`
 	URL        string           `json:"url"`
@@ -67,6 +70,7 @@ type Manager struct {
 	status, diagnostic string
 	self               mesh.Node
 	remote             *usage.Middleware
+	windows            map[string]int
 	lifetime           context.Context
 	cancel             context.CancelFunc
 	wg                 sync.WaitGroup
@@ -76,7 +80,7 @@ type Manager struct {
 func New(dir string, s *resolver.Settings, r *providers.Registry, key func(string) string) *Manager {
 	m := &Manager{file: filepath.Join(dir, "network.json"), settings: s, Registry: r, key: key}
 	hostname, _ := os.Hostname()
-	m.conf.Config = Config{Mode: "local", Device: hostname, Limit: 1, LocalFirst: true, Routing: orchestr.Routing{AutoNode: true, AutoModel: true, Parallel: true, Max: 4, Reassign: true, Preference: "баланс"}}
+	m.conf.Config = Config{Mode: "local", URL: DefaultGateway, Device: hostname, Limit: 1, LocalFirst: true, Routing: orchestr.Routing{AutoNode: true, AutoModel: true, Parallel: true, Max: 4, Reassign: true, Preference: "баланс"}}
 	m.status = "Локальный режим"
 	var cfg saved
 	data, err := os.ReadFile(m.file)
@@ -160,8 +164,11 @@ func (m *Manager) Discover(ctx context.Context) ([]mesh.Model, []string) {
 				notes = append(notes, p.Name+": проверьте адрес, ключ и запуск сервера")
 				return
 			}
+			if len(models) == 0 {
+				notes = append(notes, p.Name+": сервер доступен, список моделей пуст. Загрузите модель на сервере и повторите поиск")
+			}
 			for _, id := range models {
-				out = append(out, mesh.Model{ID: p.Name + "/" + id, InputPrice: p.Pricing.InputPer1M, OutputPrice: p.Pricing.OutputPer1M})
+				out = append(out, mesh.Model{ID: p.Name + "/" + id, Context: cl.ContextSize(id), InputPrice: p.Pricing.InputPer1M, OutputPrice: p.Pricing.OutputPer1M})
 			}
 		}()
 	}
@@ -186,6 +193,13 @@ func (m *Manager) validate(s *saved, bind bool) error {
 	}
 	if s.Client() && s.Hosting() && s.ClientKey == s.NodeKey {
 		return errors.New("используйте разные ключи узла и клиента")
+	}
+	// Refuse misplaced provider credentials before Test or Save contacts a remote host.
+	if s.Hosting() && !strings.HasPrefix(s.NodeKey, "ag_node_") {
+		return errors.New("в поле узла нужен ключ Gateway с префиксом ag_node_. Ключ Strata вводится только в настройках провайдера")
+	}
+	if s.Client() && !strings.HasPrefix(s.ClientKey, "ag_client_") {
+		return errors.New("для клиента нужен ключ Gateway с префиксом ag_client_. Выдайте отдельный ключ для этого ПК")
 	}
 	if s.Routing.Max < 1 || s.Routing.Max > 16 {
 		return errors.New("допустимо от 1 до 16 параллельных задач")
@@ -318,6 +332,7 @@ func (m *Manager) start(cfg saved) {
 	m.status = "Локальный режим"
 	m.diagnostic = ""
 	m.remote = nil
+	m.windows = nil
 	if cfg.Client() {
 		m.status = "Клиент"
 		cl, err := openai.New(openai.Config{Endpoint: cfg.URL + "/v1", APIKeyFunc: func() string { return cfg.ClientKey }})
@@ -342,7 +357,7 @@ func (m *Manager) View(ctx context.Context) State {
 	state.Config.ClientKey = ""
 	state.Config.NodeKey = ""
 	if c.Client() {
-		ns, err := nodes(ctx, c)
+		ns, err := m.catalog(ctx, c)
 		if err != nil {
 			state.ClientError = err.Error()
 		} else {
@@ -356,7 +371,33 @@ func (m *Manager) Nodes(ctx context.Context) ([]mesh.Node, error) {
 	if !cfg.Client() {
 		return nil, errors.New("сетевой клиент выключен")
 	}
-	return nodes(ctx, cfg.Config)
+	return m.catalog(ctx, cfg.Config)
+}
+
+// A destination chosen on demand may have no persistent role card,
+// so the ordinary model health check will not have asked for it.
+func (m *Manager) catalog(ctx context.Context, c Config) ([]mesh.Node, error) {
+	ns, err := nodes(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	windows := make(map[string]int)
+	for _, n := range ns {
+		if !n.Online || n.Paused {
+			continue
+		}
+		for _, model := range n.Models {
+			if model.Context >= 1024 {
+				windows[n.ID+"/"+model.ID] = model.Context
+			}
+		}
+	}
+	m.mu.Lock()
+	if m.conf.URL == c.URL && m.conf.ClientKey == c.ClientKey && m.conf.Client() {
+		m.windows = windows
+	}
+	m.mu.Unlock()
+	return ns, nil
 }
 
 // The reserved Network prefix fails closed even when the network is off.
@@ -369,6 +410,19 @@ func (m *Manager) Resolve(ref string) (core.Provider, string, error) {
 }
 
 type remoteProvider struct{ *Manager }
+
+func (r remoteProvider) ContextSize(id string) int {
+	r.mu.RLock()
+	remote, size := r.remote, r.windows[id]
+	r.mu.RUnlock()
+	if size > 0 {
+		return size
+	}
+	if remote != nil {
+		return remote.ContextSize(id)
+	}
+	return 0
+}
 
 func (r remoteProvider) Chat(ctx context.Context, id string, msgs []core.Message) (string, error) {
 	var acc core.Accumulator

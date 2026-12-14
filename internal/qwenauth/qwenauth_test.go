@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -40,7 +41,7 @@ func TestLoadMissingAndPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(filepath.Join(dir, FileName)); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(filepath.Join(dir, FileName)); err != nil || info.Mode().Perm()&0600 != 0600 || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Errorf("file mode = %v", info)
 	}
 	var onDisk Tokens

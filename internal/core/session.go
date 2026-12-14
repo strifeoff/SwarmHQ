@@ -50,14 +50,16 @@ const maxParallelTools = 8
 // ClearInbox: the inbox they serve is guarded on its own and safe to touch
 // from another goroutine while Run loops.
 type Session struct {
-	provider  Provider
-	model     string
-	history   []Message
-	system    string
-	tools     *ToolRegistry
-	maxSteps  int
-	maxTokens int
-	observer  func(StreamEvent) error
+	provider   Provider
+	model      string
+	historyMu  sync.RWMutex
+	history    []Message
+	system     string
+	tools      *ToolRegistry
+	roleLimits *RoleLimits
+	maxSteps   int
+	maxTokens  int
+	observer   func(StreamEvent) error
 
 	inboxMu sync.Mutex
 	inbox   []string
@@ -95,6 +97,13 @@ func (s *Session) SetLimits(maxSteps, maxTokens int) *Session {
 	return s
 }
 
+// SetRoleGuard replaces the generic step cap for interactive roles.
+func (s *Session) SetRoleGuard(l RoleLimits) *Session {
+	s.maxSteps = 0
+	s.roleLimits = &l
+	return s
+}
+
 // SetObserver installs a callback invoked with every streamed fragment. An
 // error from the callback aborts the current request.
 func (s *Session) SetObserver(fn func(StreamEvent) error) *Session {
@@ -103,12 +112,18 @@ func (s *Session) SetObserver(fn func(StreamEvent) error) *Session {
 }
 
 // History returns a copy of the conversation history, without the system prompt.
-func (s *Session) History() []Message { return append([]Message(nil), s.history...) }
+func (s *Session) History() []Message {
+	s.historyMu.RLock()
+	defer s.historyMu.RUnlock()
+	return append([]Message(nil), s.history...)
+}
 
 // SetHistory replaces the conversation history, for example with the history
 // of a session restored from disk. The messages are copied; the next request
 // continues from the restored place.
 func (s *Session) SetHistory(history []Message) *Session {
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
 	s.history = append([]Message(nil), history...)
 	return s
 }
@@ -163,7 +178,7 @@ func (s *Session) Send(ctx context.Context, prompt string) (string, error) {
 	messages := s.request(append(s.History(), Message{Role: "user", Content: prompt}))
 	reply, err := s.provider.Chat(ctx, s.model, messages)
 	if err == nil {
-		s.history = append(messages, Message{Role: "assistant", Content: reply})
+		s.SetHistory(append(messages, Message{Role: "assistant", Content: reply}))
 	}
 	return reply, err
 }
@@ -179,7 +194,11 @@ func (s *Session) Send(ctx context.Context, prompt string) (string, error) {
 // history, exactly as with Send.
 func (s *Session) Run(ctx context.Context, prompt string) (string, error) {
 	history := append(s.History(), Message{Role: "user", Content: prompt})
+	guard := loopGuard{limits: s.roleLimits}
 	for step := 1; ; step++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if s.maxSteps > 0 && step > s.maxSteps {
 			return "", ErrStepLimit
 		}
@@ -199,10 +218,14 @@ func (s *Session) Run(ctx context.Context, prompt string) (string, error) {
 		}
 		history = append(history, reply)
 		if len(reply.ToolCalls) == 0 {
-			s.history = history
+			s.SetHistory(history)
 			return reply.Content, nil
 		}
-		history = append(history, s.runTools(ctx, reply.ToolCalls)...)
+		results := s.runTools(ctx, reply.ToolCalls)
+		if err := guard.check(reply.ToolCalls, results); err != nil {
+			return "", err
+		}
+		history = append(history, results...)
 		// Messages injected while the step ran join the conversation now,
 		// so the model reads them before its next call.
 		if pending := s.drainInbox(); len(pending) > 0 {

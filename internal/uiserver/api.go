@@ -144,7 +144,10 @@ func (s *Server) handleUsage(w http.ResponseWriter, _ *http.Request) {
 // staticFiles gives the content type of the files the front end is made of.
 var staticFiles = map[string]string{
 	"index.html": "text/html; charset=utf-8",
+	"limits.js":  "text/javascript; charset=utf-8",
 	"network.js": "text/javascript; charset=utf-8",
+	"repo.js":    "text/javascript; charset=utf-8",
+	"repo.css":   "text/css; charset=utf-8",
 	"app.js":     "text/javascript; charset=utf-8",
 	"style.css":  "text/css; charset=utf-8",
 }

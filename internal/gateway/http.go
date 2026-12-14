@@ -135,16 +135,16 @@ func (g *Gateway) Handler() http.Handler {
 }
 
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request, p Principal) {
-	data := []map[string]string{}
+	data := []map[string]any{}
 	for _, n := range g.catalog(p.Group) {
 		if !n.Online || n.Paused {
 			continue
 		}
 		for _, m := range n.Models {
 			id := n.ID + "/" + m.ID
-			data = append(data, map[string]string{"id": id, "object": "model", "owned_by": n.ID})
+			data = append(data, map[string]any{"id": id, "object": "model", "owned_by": n.ID, "context_length": m.Context})
 			if g.Foreman == id && m.Tools {
-				data = append(data, map[string]string{"id": "orchestrator", "object": "model", "owned_by": "agentum"})
+				data = append(data, map[string]any{"id": "orchestrator", "object": "model", "owned_by": "agentum", "context_length": m.Context})
 			}
 		}
 	}

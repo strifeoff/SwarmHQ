@@ -213,6 +213,8 @@ func (c *Checker) ProbeNow(refs []string) {
 			switch {
 			case err != nil:
 				c.set(b.ref, Entry{State: StateOffline, Model: b.model, Detail: err.Error(), At: time.Now()})
+			case len(models) == 0:
+				c.set(b.ref, Entry{State: StateSteady, Model: b.model, Detail: "Сервер доступен, список моделей пуст. Загрузите модель на сервере", At: time.Now()})
 			case contains(models, b.model):
 				c.set(b.ref, Entry{State: StateOnline, Model: b.model, At: time.Now()})
 			default:
