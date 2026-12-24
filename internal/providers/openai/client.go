@@ -102,11 +102,9 @@ func New(cfg Config) (*Client, error) {
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, addr)
 		},
-		// A stream keeps its connection open, so only the wait for the response
-		// head is bounded here; the whole buffered request is capped by the
-		// client timeout below.
-		ResponseHeaderTimeout: 60 * time.Second,
-		IdleConnTimeout:       30 * time.Second,
+		// The stream watchdog includes the wait for headers. Buffered calls
+		// retain the separate client timeout below.
+		IdleConnTimeout: 30 * time.Second,
 	}
 	root := strings.TrimRight(u.String(), "/")
 	if strings.Trim(u.Path, "/") == "" {

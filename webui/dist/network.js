@@ -107,6 +107,9 @@ function netRead() {
     mode: netField("mode").value, url: netField("url").value.trim(),
     device: netField("device").value, limit: Number(netField("limit").value),
     localFirst: netField("first").checked, clientKey: netField("client-key").value,
+    shareMetrics: netField("share-metrics").checked,
+    keepRam: Number(netField("ram").value), keepVram: Number(netField("vram").value),
+    maxCpu: Number(netField("cpu").value), maxTemp: Number(netField("temp").value),
     nodeKey: netField("node-key").value
   };
 }
@@ -116,6 +119,11 @@ function fillNetwork(data) {
   const c = netConfig;
   for (const k of ["mode", "url", "device", "limit"]) netField(k).value = c[k];
   netField("first").checked = c.localFirst;
+  netField("share-metrics").checked = !!c.shareMetrics;
+  netField("ram").value = c.keepRam || 0;
+  netField("vram").value = c.keepVram || 0;
+  netField("cpu").value = c.maxCpu || 0;
+  netField("temp").value = c.maxTemp || 0;
   for (const k of netRules) netField(k).checked = c.routing[k];
   netField("max").value = c.routing.max || 4;
   netField("preference").value = c.routing.preference || "баланс";
@@ -203,6 +211,34 @@ async function saveNetwork(test) {
     if (generation === netGeneration) status.textContent = err.message;
   }
 }
+
+let netAutosave=0;
+let netWrites=Promise.resolve();
+function queueNetworkSave(){
+  if(!netConfig)return;
+  clearTimeout(netAutosave);
+  const config=netRead();
+  const generation=netGeneration;
+  netAutosave=setTimeout(()=>{
+    netWrites=netWrites.then(async()=>{
+      try{
+        await api("/api/network",{method:"POST",body:config});
+        if(generation!==netGeneration)return;
+        const {clientKey,nodeKey,...applied}=config;
+        netConfig={...netConfig,...applied};
+        for(const [field,key] of [["client-key",clientKey],["node-key",nodeKey]]){
+          const input=netField(field);
+          if(key&&input.value===key){input.value="";input.placeholder="Ключ сохранён"}
+        }
+        el("settings-modal-status").textContent="Настройки сети сохранены и применены";
+      }catch(e){if(generation===netGeneration)el("settings-modal-status").textContent=e.message}
+    });
+  },650);
+}
+el("pane-network").addEventListener("input",event=>{
+  if(!["INPUT","SELECT","TEXTAREA"].includes(event.target.tagName))return;
+  queueNetworkSave();
+});
 
 netField("mode").onchange = netLayout;
 netField("enabled").onchange = netLayout;

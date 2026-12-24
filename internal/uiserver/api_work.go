@@ -11,10 +11,13 @@ import (
 	"agentum/internal/orchestr"
 )
 
-// chatRequest is the body of /api/chat.
+// chatRequest is the body of /api/chat. Attachments carries the files of the
+// question as data URLs; without them the body is exactly the prompt.
 type chatRequest struct {
-	Slot   string `json:"slot"`
-	Prompt string `json:"prompt"`
+	MCP         map[string]string
+	Slot        string       `json:"slot"`
+	Prompt      string       `json:"prompt"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 }
 
 // handleChat asks one slot and streams its answer as Server-Sent Events: a
@@ -23,13 +26,15 @@ type chatRequest struct {
 // question to a busy slot is refused instead of interleaving the streams.
 func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	var req chatRequest
-	if !decodeJSON(w, r, &req) {
+	// This is the one endpoint whose body may carry file attachments, so it
+	// reads under the relaxed limit; every other endpoint keeps maxBody.
+	if !decodeJSONWithLimit(w, r, &req, maxBodyWithAttachments) {
 		return
 	}
 	req.Slot = strings.TrimSpace(req.Slot)
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	switch {
-	case req.Prompt == "":
+	case req.Prompt == "" && len(req.Attachments) == 0:
 		writeError(w, http.StatusBadRequest, "пустой вопрос")
 		return
 	case len(req.Prompt) > maxPrompt:
@@ -65,7 +70,32 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	s.setWriter(req.Slot, sw)
 	defer s.setWriter(req.Slot, nil)
 
-	task, err := s.project.Spawn(req.Slot, req.Prompt, SourceChat)
+	// The attachments are validated before the stream starts: a hard failure
+	// (too many files, an oversized total) is an error frame, a refused file
+	// is a warning the question runs past.
+	prepared, err := prepareQuestion(req.Prompt, req.Attachments)
+	if err != nil {
+		_ = sw.send("error", map[string]string{"message": err.Error()})
+		return
+	}
+	for _, warning := range prepared.warnings {
+		_ = sw.send("warn", map[string]string{"name": warning.Name, "message": warning.Message})
+	}
+	var task *orchestr.Task
+	if len(req.MCP) > 0 {
+		if s.foundation == nil || !s.project.Policy().AllowsInternetTool() {
+			_ = sw.send("error", map[string]string{"message": "MCP недоступен в этом проекте"})
+			return
+		}
+		tools, e := s.foundation.mcp.selected(req.MCP)
+		if e != nil {
+			_ = sw.send("error", map[string]string{"message": "Выберите инструменты MCP заново"})
+			return
+		}
+		task, err = s.project.SpawnWithMCP(req.Slot, prepared.prompt, SourceChat, prepared.imageURLs(), tools)
+	} else {
+		task, err = s.project.SpawnWithImages(req.Slot, prepared.prompt, SourceChat, prepared.imageURLs())
+	}
 	if err != nil {
 		_ = sw.send("error", map[string]string{"message": "не удалось создать задачу: " + err.Error()})
 		return

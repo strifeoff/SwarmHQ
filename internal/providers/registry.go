@@ -222,9 +222,13 @@ func (r *Registry) ChatStreamUsage(ctx context.Context, ref string, messages []c
 	if err != nil {
 		return err
 	}
-	err = r.chatStreamUsage(ctx, binding.Provider.Name, binding.Model, messages, tools, onEvent, onUsage)
-	if err == nil {
-		return nil
+	attempt := ctx
+	if directLocal(binding.Provider) {
+		attempt = core.WithLocalReasoning(ctx)
+	}
+	err = r.chatStreamUsage(attempt, binding.Provider.Name, binding.Model, messages, tools, onEvent, onUsage)
+	if err == nil || errors.Is(err, core.ErrThinkingRejected) {
+		return err
 	}
 	fallback := strings.TrimSpace(binding.Provider.Fallback)
 	if fallback == "" || fallback == ref {
@@ -245,10 +249,22 @@ func (r *Registry) ChatStreamUsage(ctx context.Context, ref string, messages []c
 	if r.fallback != nil {
 		r.fallback(ref, fallback)
 	}
+	if directLocal(alt.Provider) {
+		ctx = core.WithLocalReasoning(ctx)
+	}
 	if fbErr := r.chatStreamUsage(ctx, alt.Provider.Name, alt.Model, messages, tools, onEvent, onUsage); fbErr != nil {
 		return fmt.Errorf("providers: %v; fallback %s: %w", err, fallback, fbErr)
 	}
 	return nil
+}
+
+func directLocal(cfg resolver.ProviderConfig) bool {
+	return cfg.Auth == "" && policy.IsLocalEndpoint(cfg.Endpoint)
+}
+
+func (r *Registry) LocalReasoning(ref string) bool {
+	b, err := r.settings.Resolve(ref)
+	return err == nil && directLocal(b.Provider)
 }
 
 // chatStreamUsage serves one request through the named provider, reporting

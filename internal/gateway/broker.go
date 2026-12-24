@@ -277,6 +277,7 @@ func (g *Gateway) infer(ctx context.Context, p Principal, req mesh.Request, emit
 				return u, fmt.Errorf("node: %s", packet.Error)
 			}
 			for _, ev := range packet.Events {
+				core.StreamFragment(ctx, ev)
 				fallback += len(ev.Text) + len(ev.Arguments)
 				if err := emit(ev); err != nil {
 					return u, err

@@ -1,0 +1,182 @@
+package uiserver
+
+import (
+	"agentum/internal/automation"
+	"agentum/internal/chatgptauth"
+	"agentum/internal/foundation"
+	"agentum/internal/network"
+	"agentum/internal/notify"
+	"agentum/internal/orchestr"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+)
+
+// Start the scheduler when the selected project is opened, even if the
+// orchestration window has not been visited in this session.
+func (l *LocalFoundation) EnableAutomation(root string, m *network.Manager, p *orchestr.Project, n *notify.Notifier) error {
+	l.start = func(db *foundation.Engine) (*automation.Controller, error) {
+		return automation.Open(db, root, projectRuntime{m, p, n, &l.mcp})
+	}
+	_, err := l.get()
+	return err
+}
+func (l *LocalFoundation) automationRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/automation/{id}/preview", l.handleAutomation)
+	mux.HandleFunc("POST /api/v1/automation/{id}/save-copy", l.handleAutomation)
+	mux.HandleFunc("GET /api/v1/automation/{id}/draft", l.handleAutomation)
+	for _, path := range []string{"GET /api/v1/automation", "GET /api/v1/automation/{id}", "GET /api/v1/automation/{id}/archive", "POST /api/v1/automation"} {
+		mux.HandleFunc(path, l.handleAutomation)
+	}
+}
+func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Request) {
+	db, err := l.get()
+	if err != nil {
+		foundationError(w, err)
+		return
+	}
+	a := l.automation
+	if a == nil {
+		foundationError(w, foundation.ErrMissing)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	var out any
+	id := r.PathValue("id")
+	switch {
+	case r.Pattern == "POST /api/v1/automation/{id}/preview":
+		if r.Header.Get("X-Agentum-Project") != db.ProjectID() {
+			foundationError(w, foundation.ErrConflict)
+			return
+		}
+		var req struct {
+			Version int64
+			Stop    bool
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		var url string
+		url, err = a.Preview(id, req.Version, req.Stop)
+		if os.IsNotExist(err) || os.IsPermission(err) {
+			writeError(w, 409, "Не удалось открыть папку проверенной сборки. Проверьте путь и наличие index.html.")
+			return
+		}
+		opened := err == nil && url != "" && chatgptauth.OpenBrowser(url) == nil
+		out = map[string]any{"url": url, "opened": opened}
+	case r.Pattern == "POST /api/v1/automation/{id}/save-copy":
+		if r.Header.Get("X-Agentum-Project") != db.ProjectID() {
+			foundationError(w, foundation.ErrConflict)
+			return
+		}
+		var req struct{ Version int64 }
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		var path string
+		path, err = a.SaveCopy(id, req.Version)
+		if _, ok := err.(*os.PathError); ok {
+			writeError(w, 409, "Не удалось создать копию. Проверьте права на папку и свободное место или скачайте ZIP.")
+			return
+		}
+		out = map[string]string{"path": path}
+	case r.Method == "POST":
+		if r.Header.Get("X-Agentum-Project") != db.ProjectID() {
+			foundationError(w, foundation.ErrConflict)
+			return
+		}
+		var cmd automation.Request
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyWithAttachments))
+		decoder.DisallowUnknownFields()
+		var input struct {
+			automation.Request
+			Attachments []Attachment
+		}
+		if decoder.Decode(&input) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			foundationError(w, foundation.ErrInvalid)
+			return
+		}
+		cmd = input.Request
+		reconnect := cmd.Action == "resume" || cmd.Action == "develop"
+		if len(cmd.Spec.MCP) > 0 && ((!reconnect && (cmd.Action != "start" || len(cmd.Spec.ChatRoles) == 0)) || !l.mcp.valid(cmd.Spec.MCP)) {
+			writeError(w, 409, "Подключите инструменты MCP заново через «+ Роль».")
+			return
+		}
+		if reconnect && !cmd.Blender && len(cmd.Spec.MCP) == 0 {
+			if prev, e := a.Get(cmd.ID); e == nil && len(prev.Spec.MCP) > 0 && (prev.Development == nil || !prev.Development.Blender) && !l.mcp.valid(prev.Spec.MCP) {
+				writeError(w, 409, "Подключите MCP через «+ Роль» и подтвердите прежний набор инструментов либо выберите фоновый Blender.")
+				return
+			}
+		}
+		if len(input.Attachments) > 0 {
+			if cmd.Action != "start" || len(cmd.Spec.ChatRoles) == 0 || len(cmd.Spec.Images) > 0 || cmd.Spec.AttachmentText != "" {
+				foundationError(w, foundation.ErrInvalid)
+				return
+			}
+			files, err := prepareAttachments(input.Attachments)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if len(files.warnings) > 0 {
+				writeError(w, http.StatusBadRequest, files.warnings[0].Message)
+				return
+			}
+			cmd.Spec.AttachmentText = files.prompt
+			cmd.Spec.Images = files.imageURLs()
+			if cmd.Spec.Goal == "" {
+				cmd.Spec.Goal = "Изучи вложения и выполни задание из сообщения."
+			}
+		}
+		cmd.Key = r.Header.Get("Idempotency-Key")
+		id, err = a.Command(r.Context(), cmd)
+		out = map[string]string{"id": id}
+	case id == "":
+		out, err = a.View(r.Context(), r.URL.Query().Get("catalog") == "1")
+	case r.Pattern == "GET /api/v1/automation/{id}/archive" || r.Pattern == "GET /api/v1/automation/{id}/draft":
+		var data []byte
+		name := "Agentum-" + id + ".zip"
+		if r.Pattern == "GET /api/v1/automation/{id}/draft" {
+			version, _ := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
+			data, err = a.Draft(id, version)
+			name = "Agentum-draft-" + id + ".zip"
+		} else {
+			data, err = a.Archive(id)
+		}
+		if err == nil {
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Disposition", "attachment; filename="+name)
+			_, _ = w.Write(data)
+			return
+		}
+	default:
+		var job automation.Job
+		if r.URL.Query().Get("chat") == "1" {
+			job, err = a.ChatView(id)
+			for i := range job.Live {
+				// Send a bounded tail of visible output, never tool arguments.
+				tail := []rune(job.Live[i].Text)
+				job.Live[i].Text = string(tail[max(0, len(tail)-8192):])
+			}
+			job.Sources = nil
+			job.Spec.Images = nil
+			job.Spec.AttachmentText = ""
+			job.History = nil
+			job.Knowledge = nil
+			for i := range job.Tasks {
+				job.Tasks[i].Changes = nil
+				job.Tasks[i].Result = clip(job.Tasks[i].Result, 700)
+			}
+		} else {
+			job, err = a.Get(id)
+		}
+		out = job
+	}
+	if err != nil {
+		foundationError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}

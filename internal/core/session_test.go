@@ -68,6 +68,37 @@ func (p *fakeProvider) count() int {
 	return len(p.requests)
 }
 
+func TestSessionRunImages(t *testing.T) {
+	p := &fakeProvider{replies: [][]StreamEvent{
+		{{Kind: EventText, Text: "вижу"}, {Kind: EventDone, FinishReason: "stop"}},
+	}}
+	s := NewSession(p, "demo")
+	reply, err := s.RunImages(context.Background(), "что на картинке", []string{"data:image/png;base64,AA"})
+	if err != nil || reply != "вижу" {
+		t.Fatalf("RunImages() = %q, %v", reply, err)
+	}
+	got := p.requests[0].Messages
+	if len(got) != 1 || got[0].Role != "user" || got[0].Content != "что на картинке" {
+		t.Fatalf("request messages = %+v", got)
+	}
+	if len(got[0].Images) != 1 || got[0].Images[0] != "data:image/png;base64,AA" {
+		t.Errorf("images = %+v, want the one data URL", got[0].Images)
+	}
+	// The images survive in the history, so the next turn still sees them.
+	history := s.History()
+	if len(history) != 2 || len(history[0].Images) != 1 {
+		t.Errorf("history = %+v, want the question kept with its image", history)
+	}
+	// The wire form sends the image as a content part.
+	data, err := json.Marshal(history[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "image_url") {
+		t.Errorf("wire = %s, want the image_url part", data)
+	}
+}
+
 func TestSessionSend(t *testing.T) {
 	p := &fakeProvider{replies: [][]StreamEvent{{{Kind: EventText, Text: "привет"}}}}
 	s := NewSession(p, "demo")

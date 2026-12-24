@@ -27,6 +27,7 @@ import (
 	"agentum/internal/buildinfo"
 	"agentum/internal/caps"
 	"agentum/internal/chatgptauth"
+	"agentum/internal/devloop"
 	"agentum/internal/folderpick"
 	"agentum/internal/keystore"
 	"agentum/internal/modelstat"
@@ -72,10 +73,18 @@ func main() {
 	browserMode := flag.Bool("browser", false, "открывать в системном браузере вместо приватного окна")
 	contour := flag.String("contour", state.ContourStable, "имя контура: stable — стабильный контур, иначе dev-контур")
 	noGitCheck := flag.Bool("no-git-check", false, "не проверять наличие .git при спецификации self_dev (для тестов)")
+	preview := flag.String("preview", "", "открыть готовую веб-сборку с index.html на этом ПК")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *preview != "" {
+		if err := previewSite(ctx, *preview, *noOpen); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(ctx, os.Stdout, options{
 		config: *path, workspace: *workspaceDir, autoApprove: *yes, demoTools: *demo,
 		project: *project, model: *model, addr: *addr, noOpen: *noOpen, browserMode: *browserMode,
@@ -84,6 +93,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func previewSite(ctx context.Context, dir string, noOpen bool) error {
+	project, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer project.Close()
+	p, err := devloop.StartPreview(project, ".")
+	if err != nil {
+		return fmt.Errorf("не удалось открыть сборку с index.html в %s: %w", dir, err)
+	}
+	defer p.Close()
+	fmt.Println("Agentum Preview", p.URL)
+	fmt.Println("Для остановки нажмите Ctrl+C или закройте окно.")
+	if !noOpen {
+		if err := openBrowser(p.URL); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}
+	<-ctx.Done()
+	return nil
 }
 
 // options holds the command line settings of one run.
@@ -206,9 +237,13 @@ func run(ctx context.Context, out io.Writer, opts options) error {
 				initial = abs
 			}
 		}
-		doc, err := projects.Load(projectsPath, initial)
+		doc, selectedPath, err := projects.LoadForHost(projectsPath, initial)
 		if err != nil {
 			return fmt.Errorf("проекты: %w", err)
+		}
+		if selectedPath != projectsPath {
+			fmt.Fprintln(out, "Для этой системы используется локальный список проектов:", selectedPath)
+			projectsPath = selectedPath
 		}
 		wsForTools = doc.Current
 	}
@@ -387,8 +422,17 @@ func run(ctx context.Context, out io.Writer, opts options) error {
 	// the window-opening step that has not run yet.
 	cleanup := func() {}
 	var server *uiserver.Server
+	var coordinator *uiserver.LocalFoundation
+	if wsRoot != "" {
+		coordinator = uiserver.NewLocalFoundation(wsRoot, opts.contour, registry, effective)
+		if err := coordinator.EnableAutomation(wsRoot, registry, project, notifier); err != nil {
+			fmt.Fprintln(out, "Не удалось открыть локальный координатор:", err)
+		}
+		defer coordinator.Close()
+	}
 	server, err = uiserver.New(uiserver.Options{
-		Network: registry, Project: project, Journal: journal, Usage: registry.Tracker(), Confirm: confirmer,
+		Foundation: coordinator,
+		Network:    registry, Project: project, Journal: journal, Usage: registry.Tracker(), Confirm: confirmer,
 		ApproveGate: approveGate,
 		Endpoint:    registry.DefaultEndpoint(), Workspace: wsRoot, Run: runName(opts),
 		Version: version, Commit: commit, Contour: opts.contour,

@@ -6,6 +6,7 @@
 <title>Agentum</title>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/repo.css">
+<link rel="stylesheet" href="/board.css">
 </head>
 <body>
 <main class="layout" id="layout">
@@ -30,19 +31,37 @@
     </div>
   </aside>
   <section class="chat">
+    <div id="drop-hint" class="drop-hint hidden">📎 Отпустите файлы, чтобы приложить их к сообщению</div>
     <button id="side-open" type="button" class="ghost icon side-open hidden" title="Показать диалоги">›</button>
     <div class="repo-strip">
       <div id="projects" class="project-strip" aria-label="Проекты"></div>
+      <button id="board-open" type="button" hidden>Знания</button>
       <button id="repo-open" type="button" title="Просмотр изменений, ветки и GitHub">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4" cy="3" r="2"/><circle cx="4" cy="13" r="2"/><circle cx="12" cy="3" r="2"/><path d="M4 5v6m8-6v1q0 3-4 3H4"/></svg>
         GitHub
       </button>
     </div>
     <div id="roles" class="role-strip" aria-label="Роли"></div>
+    <div id="run-dock" hidden aria-label="Текущие задачи"></div>
     <div id="messages" class="messages" aria-live="polite"></div>
     <form id="composer" class="composer">
+      <div class="chat-workflow" id="chat-workflow">
+        <fieldset class="chat-modes"><legend class="hidden">Режим работы</legend>
+          <label><input type="radio" name="chat-mode" value="single" checked><span>Чат</span></label>
+          <label><input type="radio" name="chat-mode" value="developer"><span>Разработчик</span></label>
+          <label><input type="radio" name="chat-mode" value="operator"><span>Оператор</span></label>
+        </fieldset>
+        <span id="chat-mode-hint" class="muted"></span>
+        <button id="operator-link" type="button" hidden>Подключить бота</button>
+        <label id="chat-facts-row" hidden><input id="chat-facts" type="checkbox"> Передать команде до 20 подтверждённых записей доски знаний</label>
+        <label id="mcp-consent-row" hidden><input id="mcp-consent" type="checkbox"> Разрешаю команде вызовы MCP в этом запросе</label>
+        <label id="chat-external-row" hidden><input type="checkbox" id="chat-external"> Разрешаю отправку данных моделям вне этого ПК</label>
+      </div>
+      <div id="attach-tray" class="attach-tray hidden" aria-label="Вложения"></div>
       <div class="composer-box">
         <textarea id="prompt" rows="2" placeholder="Вопрос оркестратору… Enter — отправить, Shift+Enter — перенос строки" autofocus></textarea>
+        <input id="attach-input" type="file" multiple class="hidden" aria-hidden="true" tabindex="-1">
+        <button id="attach" type="button" class="send-btn attach-btn" title="Изображение, PDF, Word, ODT или текст" aria-label="Прикрепить файл">📎</button>
         <button id="auto-approve" type="button" class="send-btn auto-btn" title="Автоподтверждение команд: выключено" aria-label="Автоподтверждение команд" aria-pressed="false">⚡</button>
         <button id="send" type="submit" class="send-btn" title="Отправить" disabled aria-label="Отправить">↑</button>
       </div>
@@ -62,6 +81,8 @@
     </span>
   </div>
   <div id="drawer-counters"></div>
+  <section id="drawer-thinking" hidden aria-label="Рассуждения в чате"></section>
+  <section id="drawer-workflow" hidden aria-label="Работа в оркестрации"></section>
   <div id="drawer-status" class="drawer-status muted"></div>
   <ul id="drawer-events" class="list drawer-events"></ul>
 </aside>
@@ -202,6 +223,7 @@
           <button id="tab-providers" type="button" class="set-nav-item active">Провайдеры и модели</button>
           <button id="tab-network" type="button" class="set-nav-item">Вычислительная сеть</button>
           <button id="tab-roles" type="button" class="set-nav-item">Роли</button>
+          <button id="tab-economy" type="button" class="set-nav-item">Расход токенов</button>
           <button id="tab-notify" type="button" class="set-nav-item">Уведомления</button>
           <button id="tab-appearance" type="button" class="set-nav-item">Оформление</button>
           <button id="tab-json" type="button" class="set-nav-item">JSON</button>
@@ -254,6 +276,14 @@
                 <label class="field"><span class="field-label">Одновременных запросов</span><input id="net-limit" type="number" min="1" max="16"></label>
               </div>
               <label><input id="net-first" type="checkbox"> Приоритет моих запросов</label>
+              <label><input id="net-share-metrics" type="checkbox"> Передавать группе показатели компьютера через Gateway</label>
+              <div class="net-grid">
+                <label class="field">Оставить RAM, МиБ<input type="number" id="net-ram" min="0"></label>
+                <label class="field">Оставить VRAM, МиБ<input type="number" id="net-vram" min="0"></label>
+                <label class="field">Предел CPU, %<input type="number" id="net-cpu" min="0" max="100"></label>
+                <label class="field">Предел GPU, °C<input type="number" id="net-temp" min="0" max="110"></label>
+              </div>
+              <small>Ноль выключает соответствующий предел. Если показатель недоступен, включённый предел блокирует приём работы.</small>
               <p class="muted set-help">Выберите только те модели, которыми готовы делиться. В Strata отключите инструменты для приложений на этом компьютере. Сохраните локальный адрес провайдера и перезапустите Agentum перед поиском.</p>
               <button type="button" class="ghost" id="net-discover">Найти локальные модели</button>
               <div class="muted" id="net-found"></div>
@@ -295,6 +325,7 @@
               </div>
             </div>
           </div>
+          <div id="pane-economy" class="hidden"></div>
           <div id="pane-roles" class="hidden">
             <p class="muted set-help">Роли живут в двух местах: <b>команда текущего чата</b> — у каждого чата она своя (сохраняются вместе с выбранными моделями, переключаются вместе с чатом) и лежит в roles.json; <b>библиотека</b> — каталог всех созданных ролей, откуда роль можно добавить в любой чат или удалить совсем. Здесь роли чата видны списком; создаются и редактируются кнопкой «+» на панели ролей.</p>
             <ul id="roles-list" class="list"></ul>
@@ -381,6 +412,16 @@
         <label><input id="limit-stopStalled" type="checkbox"> Останавливать задачи без прогресса</label>
         <label class="limit-pair">Максимум повторов ошибки <input id="limit-maxErrors" type="number" min="1" max="100" required></label>
       </section>
+      <section>
+        <h3>Время ответа модели</h3>
+        <label class="limit-pair">Вся попытка, с · 0 = ∞ <input id="limit-maxRunSec" type="number" min="0" max="604800" required></label>
+        <label class="limit-pair">Первый токен, с <input id="limit-firstTokenSec" type="number" min="1" max="86400" required></label>
+        <label class="limit-pair">Пауза между токенами, с <input id="limit-idleSec" type="number" min="1" max="86400" required></label>
+        <label class="limit-pair">Автоповторы этапа <input id="limit-retries" type="number" min="0" max="10" required></label>
+        <label class="limit-pair">Проверка Прорабом, мин <input id="limit-checkMinutes" type="number" min="0" max="120" required></label>
+        <span class="muted">У главной роли · 0 отключает проверку. При свободной модели Прораб получает сводку без содержимого файлов. Проверки расходуют токены.</span>
+        <span class="muted">Автоповторы доступны в «Разработчике» и «Операторе» без MCP. Каждый запрос может расходовать токены.</span>
+      </section>
     </div>
     <div class="role-tools">
       <span class="field-label">Инструменты роли</span>
@@ -406,6 +447,7 @@
     <h2 id="role-picker-title">Мои роли</h2>
     <p class="muted">Выберите роль, чтобы добавить её в чат, или создайте новую. Библиотека хранит все роли, которые вы когда-либо создавали, даже те, что уже убраны из чата.</p>
     <div id="role-picker-list" class="role-picker-list"></div>
+    <button id="role-mcp" type="button" class="role-picker-item">MCP · Подключить инструменты для команды</button>
     <div class="modal-actions">
       <button id="role-picker-new" type="button" class="primary">Создать новую роль</button>
       <span id="role-picker-status" class="muted"></span>
@@ -498,9 +540,44 @@
 
 <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
 
+<dialog id="integrations" aria-labelledby="integration-title">
+  <div class="integration-head"><h2 id="integration-title"></h2><button id="integration-close" aria-label="Закрыть">✕</button></div>
+  <div id="integration-body"></div>
+  <p id="integration-status" role="status"></p>
+</dialog>
+<dialog id="board" aria-labelledby="board-title">
+  <header><div><h2 id="board-title">Знания проекта</h2><small id="board-path"></small></div>
+    <button id="board-close" type="button" aria-label="Закрыть">✕</button>
+  </header>
+  <div class="board-layout">
+    <form id="board-form">
+      <h3>Новый факт</h3>
+      <label>Файл в корне проекта<select id="board-source" required></select></label>
+      <label>Точная цитата<textarea id="board-quote" rows="4" placeholder="Вставьте фрагмент из файла" required></textarea></label>
+      <label>Подготовить черновик<select id="board-model"></select></label>
+      <div id="board-manual">
+        <label>Раздел<select id="board-section"></select></label>
+        <label>Формулировка<textarea id="board-fact" rows="3" required></textarea></label>
+      </div>
+      <small id="board-hint"></small>
+      <button id="board-create" type="submit">Создать черновик</button>
+    </form>
+    <section>
+      <nav><button type="button" id="board-drafts">На проверке</button>
+        <button type="button" id="board-facts">Принятые</button>
+        <button type="button" id="board-history">История</button>
+      </nav>
+      <div id="board-list"></div>
+      <button type="button" id="board-more" hidden>Показать ещё</button>
+    </section>
+  </div>
+  <footer><span id="board-status" role="status"></span><button type="button" id="board-refresh">Обновить</button></footer>
+</dialog>
 <script src="/limits.js"></script>
 <script src="/app.js"></script>
 <script src="/network.js"></script>
 <script src="/repo.js"></script>
+<script src="/board.js"></script>
+<script src="/chat-workflow.js"></script>
 </body>
 </html>

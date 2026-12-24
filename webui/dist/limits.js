@@ -3,7 +3,8 @@
 const defaultRoleLimits = {
   autoContext: true, contextSize: 500000, threshold: 80, compress: true,
   keepFacts: true, unlimited: true, taskTokens: 0, sessionTokens: 0,
-  detectRepeats: true, stopStalled: true, maxErrors: 3
+  detectRepeats: true, stopStalled: true, maxErrors: 3,
+  firstTokenSec:300, idleSec:180, maxRunSec:0, retries:3,checkMinutes:5
 };
 const tokenFormat = new Intl.NumberFormat("ru-RU");
 const tokenCount = n => tokenFormat.format(n || 0);
@@ -18,7 +19,7 @@ function fillRoleLimits(draft, live) {
     const field = limitField(key);
     if (!field) continue;
     if (typeof value === "boolean") field.checked = value;
-    else field.value = value || "";
+    else field.value = value || (["maxRunSec","retries","checkMinutes"].includes(key) ? "0" : "");
   }
   function sync() {
     const auto = limitField("autoContext").checked;
@@ -89,10 +90,11 @@ function roleCounters(role, full) {
       if (role.contextModel && role.contextModel !== role.model) row("Исполнитель", role.contextModel);
     }
   }
-  row("Расход", tokenCount(role.spent) + " / " + budgetText(role.budget)).title = "Сумма входных и выходных токенов за сессию роли";
-  if (full) row("За задачу", tokenCount(role.taskSpent) + " / " + budgetText(role.limits?.unlimited ? 0 : role.limits?.taskTokens));
-  const status = role.busy ? "Работает · " + role.running : role.status === "offline" ? "Нет связи" : role.status === "steady" ? "Нет в списке моделей" : "Ожидает";
+  row("Расход", (role.estimated?'≈ ':'')+tokenCount(role.spent) + " / " + budgetText(role.budget)).title = "Расход обычного чата и этапов этого диалога";
+  if (full) row(role.stageStatus?"За этап":"За задачу", tokenCount(role.taskSpent) + " / " + budgetText(role.limits?.unlimited ? 0 : role.limits?.taskTokens));
+  const status = role.stageStatus || (role.busy ? "Работает · " + role.running : role.status === "offline" ? "Нет связи" : role.status === "steady" ? "Нет в списке моделей" : "Ожидает");
   if (full && role.statusNote) box.appendChild(node("span", "muted", role.statusNote));
+  if(role.speed)row("Скорость",role.speed).title="Оценка выхода за последние 10 секунд, без токенов запроса";
   row("Статус", status).classList.toggle("running", !!role.busy);
   return box;
 }

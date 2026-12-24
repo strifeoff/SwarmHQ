@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -63,7 +64,7 @@ func (c ServerConfig) validate() error {
 	switch {
 	case strings.TrimSpace(c.Command) == "":
 		return errors.New("нужен command")
-	case strings.ContainsAny(c.Command, " \t\r\n"):
+	case strings.ContainsAny(c.Command, "\t\r\n") || strings.Contains(c.Command, " ") && !filepath.IsAbs(c.Command):
 		return fmt.Errorf("command %q не является одной командой", c.Command)
 	}
 	for name := range c.Env {

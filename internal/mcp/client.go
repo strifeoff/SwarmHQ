@@ -247,7 +247,13 @@ func (c *Client) spawn(ctx context.Context) (err error) {
 	cmd := exec.Command(c.cfg.Command, c.cfg.Args...)
 	// The configured variables come after the inherited ones, so they win while
 	// the subprocess keeps the PATH and the locale of Agentum.
-	cmd.Env = append(os.Environ(), c.cfg.Environment()...)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(name, "AGENTUM_TOKEN") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	cmd.Env = append(cmd.Env, c.cfg.Environment()...)
 	if c.opts.Stderr != nil {
 		cmd.Stderr = c.opts.Stderr
 	}

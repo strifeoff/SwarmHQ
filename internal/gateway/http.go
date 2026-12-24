@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -164,7 +163,7 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request, p Principal) {
 		fail(w, 400, "orchestrator must be enabled and expects a user message without external tools")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), mesh.Lifetime)
+	ctx, cancel := core.WatchStream(r.Context(), mesh.StreamLimits(), nil)
 	defer cancel()
 	id := "chatcmpl-" + mesh.ID()
 	created := time.Now().Unix()
@@ -190,6 +189,8 @@ func (g *Gateway) chat(w http.ResponseWriter, r *http.Request, p Principal) {
 	var acc core.Accumulator
 	finish := "stop"
 	emit := func(e core.StreamEvent) error {
+		// The server write deadline otherwise expires even during a healthy stream.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(mesh.Lifetime + time.Minute))
 		if err := acc.Add(e); err != nil {
 			return err
 		}

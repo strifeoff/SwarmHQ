@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -25,6 +27,26 @@ type Doc struct {
 	Version  int      `json:"version"`
 	Current  string   `json:"current"`
 	Projects []string `json:"projects"`
+}
+
+// LoadForHost keeps foreign absolute paths out of the local tool workspace.
+// In particular, Windows would resolve /Users/... against the current drive.
+// Return the actual file for subsequent selections and restarts as well.
+func LoadForHost(path, initial string) (Doc, string, error) {
+	doc, err := Load(path, initial)
+	if err != nil || doc.Current == "" || filepath.IsAbs(doc.Current) {
+		return doc, path, err
+	}
+	dir := filepath.Join(filepath.Dir(path), ".agentum")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return Doc{}, path, err
+	}
+	local := filepath.Join(dir, "projects."+runtime.GOOS+".json")
+	doc, err = Load(local, initial)
+	if err == nil && doc.Current != "" && !filepath.IsAbs(doc.Current) {
+		err = fmt.Errorf("projects: путь в %s не является абсолютным", local)
+	}
+	return doc, local, err
 }
 
 // Load reads the project file. A missing file is seeded from initial — the

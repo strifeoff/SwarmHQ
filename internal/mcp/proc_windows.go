@@ -2,9 +2,9 @@
 
 package mcp
 
-import "os/exec"
+import (
+	"os/exec"
+	"syscall"
+)
 
-// prepare does nothing on Windows: the client stops the server process itself,
-// and a job object here would need platform code the portable build has no use
-// for.
-func prepare(*exec.Cmd) {}
+func prepare(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }

@@ -16,6 +16,12 @@ import (
 	"agentum/internal/providers/openai"
 )
 
+// The gateway bounds inactivity independently of the client's role settings.
+func StreamLimits() *core.RoleLimits {
+	seconds := int(Lifetime / time.Second)
+	return &core.RoleLimits{FirstTokenSec: seconds, IdleSec: seconds}
+}
+
 const (
 	Prefix   = "Network/"
 	MaxBody  = 8 << 20
@@ -43,20 +49,25 @@ type Model struct {
 	OutputPrice float64 `json:"outputPer1M,omitempty"`
 }
 type Node struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	Models    []Model `json:"models"`
-	Limit     int     `json:"limit"`
-	Busy      int     `json:"busy"`
-	Online    bool    `json:"online"`
-	Paused    bool    `json:"paused"`
-	RTT       int64   `json:"rttMs"`
-	Speed     float64 `json:"tokensPerSecond"`
-	Completed int64   `json:"completed"`
-	Tokens    int64   `json:"tokens"`
+	Protocol  int        `json:"protocol,omitempty"`
+	Resources *Resources `json:"resources,omitempty"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Models    []Model    `json:"models"`
+	Limit     int        `json:"limit"`
+	Busy      int        `json:"busy"`
+	Online    bool       `json:"online"`
+	Paused    bool       `json:"paused"`
+	RTT       int64      `json:"rttMs"`
+	Speed     float64    `json:"tokensPerSecond"`
+	Completed int64      `json:"completed"`
+	Tokens    int64      `json:"tokens"`
 }
 
 func (n Node) Validate() error {
+	if n.Protocol < 0 || n.Protocol > 1 || n.Resources != nil && !n.Resources.Valid() {
+		return errors.New("invalid worker capabilities")
+	}
 	if len(n.Models) > 128 || len(n.Name) > 96 || strings.TrimSpace(n.Name) == "" || n.Limit < 1 || n.Limit > 16 {
 		return errors.New("invalid node limits or name")
 	}

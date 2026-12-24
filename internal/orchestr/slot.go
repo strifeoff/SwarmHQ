@@ -1,6 +1,7 @@
 package orchestr
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -39,11 +40,13 @@ type Slot struct {
 	done     sync.Once
 	doneChan chan struct{}
 
-	mu        sync.Mutex
-	stream    func(task *Task, ev core.StreamEvent) error
-	current   *Task
-	artifacts []string
-	spend     int
+	mu              sync.Mutex
+	thinking        *core.ThinkingBuffer
+	thinkingIgnored bool
+	stream          func(task *Task, ev core.StreamEvent) error
+	current         *Task
+	artifacts       []string
+	spend           int
 }
 
 // run executes the tasks of the slot one by one on this goroutine, until the
@@ -143,7 +146,7 @@ func (s *Slot) execute(task *Task) {
 	s.journal.Record(s.role, agentlog.KindTurnStart, map[string]string{
 		"task": task.ID, "model": ref, "prompt": clip(task.Prompt, 200),
 	})
-	reply, err := session.Run(task.ctx, task.Prompt)
+	reply, err := s.runTurn(session, task)
 	s.mu.Lock()
 	s.current = nil
 	// Messages of the finished task never reach the next one.
@@ -206,6 +209,15 @@ func (s *Slot) Role() string { return s.role }
 // Model returns the model reference of the slot.
 func (s *Slot) Model() string { return s.currentModel() }
 
+func (s *Slot) ThinkingPreview() core.ThinkingPreview {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.thinking == nil {
+		return core.ThinkingPreview{Ignored: s.thinkingIgnored}
+	}
+	return s.thinking.Snapshot()
+}
+
 // Reasoning returns the reasoning effort of the slot, empty when the model
 // decides on its own.
 func (s *Slot) Reasoning() string {
@@ -223,6 +235,7 @@ func (s *Slot) SetReasoning(effort string) error {
 	}
 	s.mu.Lock()
 	s.reasoning = effort
+	s.thinkingIgnored = false
 	s.mu.Unlock()
 	return nil
 }
@@ -283,6 +296,30 @@ func (s *Slot) Workspace() WorkspaceSpec { return s.workspace }
 
 // System returns the system prompt of the slot, empty when it has none.
 func (s *Slot) System() string { return s.spec.System }
+
+func (s *Slot) runTurn(session *core.Session, task *Task) (string, error) {
+	if extra, ok := task.ctx.Value(chatMCPKey{}).(*core.ToolRegistry); ok {
+		tools, err := s.tools.Subset(s.tools.Names())
+		if err != nil {
+			return "", err
+		}
+		for _, name := range extra.Names() {
+			tool, _ := extra.Get(name)
+			if err := tools.Register(tool); err != nil {
+				return "", err
+			}
+		}
+		session.SetTools(tools)
+		defer session.SetTools(s.tools)
+	}
+	ctx, stop := s.Limits().AttemptContext(task.ctx)
+	defer stop()
+	answer, err := session.RunImages(ctx, task.Prompt, task.Images)
+	if ctx.Err() != nil {
+		return "", context.Cause(ctx)
+	}
+	return answer, err
+}
 
 // History returns a copy of the conversation history of the slot's session,
 // without the system prompt. A run persists it between tasks.

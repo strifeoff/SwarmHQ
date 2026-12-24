@@ -294,7 +294,17 @@ type sessionFile struct {
 	Model     string        `json:"model"`
 	Workspace string        `json:"workspace"`
 	History   []wireMessage `json:"history"`
+	// ImageCount tells a reader that the history carried image attachments
+	// the file itself no longer holds: they are kept in the image store of
+	// the state directory, not inline in the session.
+	ImageCount int `json:"imageCount,omitempty"`
 }
+
+// maxInlineImageURL is how long a data URL may be and still live inside the
+// session file. The interface attaches up to 8 MiB files, and a history of
+// them would turn one session into tens of megabytes of base64 that every
+// load has to parse; a longer image is kept in the image store instead.
+const maxInlineImageURL = 256 << 10
 
 // wireMessage is the on-disk shape of one chat message. The wire format of
 // core.Message drops the images, while the persisted history must keep them,
@@ -322,13 +332,28 @@ func SaveSession(root, contour, role, model, workspace string, history []core.Me
 	}
 	file := sessionFile{Version: FormatVersion, Updated: time.Now(), Model: model, Workspace: workspace}
 	for _, m := range history {
-		file.History = append(file.History, wireMessage{
+		wm := wireMessage{
 			Role:       m.Role,
 			Content:    m.Content,
 			ToolCalls:  m.ToolCalls,
 			ToolCallID: m.ToolCallID,
-			Images:     m.Images,
-		})
+		}
+		// The attachments are split: a small image stays inline, a big one
+		// moves to the image store, so one session file never turns into the
+		// sum of every picture the conversation carried.
+		for _, img := range m.Images {
+			if len(img) <= maxInlineImageURL {
+				wm.Images = append(wm.Images, img)
+				continue
+			}
+			id, err := writeImageStore(root, contour, img)
+			if err != nil {
+				return err
+			}
+			file.ImageCount++
+			wm.Images = append(wm.Images, imageStoreRefPrefix+id)
+		}
+		file.History = append(file.History, wm)
 	}
 	data, err := json.Marshal(file)
 	if err != nil {
@@ -367,13 +392,25 @@ func LoadSession(root, contour, role string) (Session, error) {
 	}
 	sess := Session{Updated: file.Updated, Model: file.Model, Workspace: file.Workspace}
 	for _, m := range file.History {
-		sess.History = append(sess.History, core.Message{
+		msg := core.Message{
 			Role:       m.Role,
 			Content:    m.Content,
 			ToolCalls:  m.ToolCalls,
 			ToolCallID: m.ToolCallID,
-			Images:     m.Images,
-		})
+		}
+		for _, img := range m.Images {
+			// A store reference is read back from the image store; a lost or
+			// broken store only drops that one attachment.
+			if id, ok := strings.CutPrefix(img, imageStoreRefPrefix); ok {
+				data, err := readImageStore(root, contour, id)
+				if err != nil {
+					continue
+				}
+				img = data
+			}
+			msg.Images = append(msg.Images, img)
+		}
+		sess.History = append(sess.History, msg)
 	}
 	return sess, nil
 }

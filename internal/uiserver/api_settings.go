@@ -14,6 +14,7 @@ import (
 
 	"agentum/internal/agentlog"
 	"agentum/internal/core"
+	"agentum/internal/mcp"
 	"agentum/internal/providers/resolver"
 	"agentum/internal/roles"
 )
@@ -61,6 +62,10 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := resolver.ParseSettings(text); err != nil {
 		writeError(w, http.StatusBadRequest, "настройки не разобраны: "+err.Error())
+		return
+	}
+	if _, err := mcp.ParseServers(text); err != nil {
+		writeError(w, 400, err.Error())
 		return
 	}
 	if err := writeFileAtomic(s.settings, text); err != nil {
@@ -157,6 +162,10 @@ func (s *Server) handleReasoning(w http.ResponseWriter, r *http.Request) {
 	slot, ok := s.project.Slot(req.Role)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "нет такого слота: "+req.Role)
+		return
+	}
+	if req.Reasoning == "none" && !s.localReasoning(slot.Model()) {
+		writeError(w, http.StatusBadRequest, "Без рассуждений доступно только для прямого подключения к локальной модели")
 		return
 	}
 	if err := slot.SetReasoning(req.Reasoning); err != nil {

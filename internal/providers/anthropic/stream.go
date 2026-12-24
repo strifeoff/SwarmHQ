@@ -25,6 +25,8 @@ func (c *Client) ChatStreamUsage(ctx context.Context, model string, messages []c
 		return errors.New("anthropic: ChatStream requires an event callback")
 	}
 	body := buildRequest(model, messages, tools, true, core.Reasoning(ctx))
+	ctx, onEvent, stop := core.GuardProvider(ctx, onEvent)
+	defer stop()
 	resp, err := c.do(ctx, http.MethodPost, "/v1/messages", body, c.stream)
 	if err != nil {
 		return err
@@ -39,7 +41,7 @@ func (c *Client) ChatStreamUsage(ctx context.Context, model string, messages []c
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
 		return completeOnce(resp.Body, onEvent, onUsage)
 	}
-	return readEvents(resp.Body, onEvent, onUsage)
+	return readStream(ctx, resp.Body, onEvent, onUsage)
 }
 
 // errorText pulls the human sentence out of a failure body: the API answers
@@ -66,7 +68,11 @@ func errorText(b []byte) string {
 // message with the usage. Unknown events are skipped, and a stream that ends
 // before message_stop is an error, like a half answer.
 func readEvents(body io.Reader, onEvent func(core.StreamEvent) error, onUsage func(openai.Usage)) error {
+	return readStream(nil, body, onEvent, onUsage)
+}
+func readStream(ctx context.Context, body io.Reader, onEvent func(core.StreamEvent) error, onUsage func(openai.Usage)) error {
 	st := &streamState{onEvent: onEvent, onUsage: onUsage}
+	st.ctx = ctx
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 1<<16), maxStreamLine)
 	var data []byte
@@ -107,6 +113,7 @@ func readEvents(body io.Reader, onEvent func(core.StreamEvent) error, onUsage fu
 
 // streamState folds the response events and records how the stream ended.
 type streamState struct {
+	ctx       context.Context
 	onEvent   func(core.StreamEvent) error
 	onUsage   func(openai.Usage)
 	fragments int
@@ -129,6 +136,7 @@ type streamEvent struct {
 		Type        string `json:"type"`
 		Text        string `json:"text"`
 		PartialJSON string `json:"partial_json"`
+		Thinking    string `json:"thinking"`
 	} `json:"delta"`
 	Message struct {
 		Usage struct {
@@ -163,6 +171,11 @@ func (st *streamState) payload(data []byte) error {
 		return st.onEvent(core.StreamEvent{Kind: core.EventToolCall, Index: ev.Index, ID: ev.ContentBlock.ID, Name: ev.ContentBlock.Name})
 	case "content_block_delta":
 		switch ev.Delta.Type {
+		case "thinking_delta":
+			if ev.Delta.Thinking != "" {
+				core.StreamActivity(st.ctx, "thinking", len(ev.Delta.Thinking))
+			}
+			return nil
 		case "text_delta":
 			if ev.Delta.Text == "" {
 				return nil

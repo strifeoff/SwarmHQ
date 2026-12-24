@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
+)
+
+// No external model or npm registry. A real npm file dependency is installed,
+// the first test fails, the second run catches a browser error, the third passes.
+func TestDevelopmentBrowser(t *testing.T) {
+	runDevelopmentBrowser(t, false)
+}
+
+func TestRecoveryBrowser(t *testing.T) {
+	runDevelopmentBrowser(t, true)
+}
+
+func runDevelopmentBrowser(t *testing.T, recoverReview bool) {
+	browser := os.Getenv("AGENTUM_TEST_BROWSER")
+	if browser == "" {
+		t.Skip("set AGENTUM_TEST_BROWSER for browser integration")
+	}
+	dir := t.TempDir()
+	for _, key := range []string{"APPDATA", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "LOCALAPPDATA"} {
+		t.Setenv(key, dir)
+	}
+	var fix atomic.Int32
+	var plans, workers, reviews, formats atomic.Int32
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			fmt.Fprint(w, `{"data":[{"id":"demo"}]}`)
+			return
+		}
+		var in struct{ Messages []struct{ Content string } }
+		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Messages) < 2 {
+			http.Error(w, "invalid", 400)
+			return
+		}
+		sys, prompt := in.Messages[0].Content, in.Messages[len(in.Messages)-1].Content
+		var reply string
+		switch {
+		case strings.Contains(sys, "Ты Прораб"):
+			plans.Add(1)
+			reply = `{"summary":"Тест проекта","question":"","tasks":[{"id":"app","agent":"chat-0","prompt":"Создать приложение","depends":[],"priority":1,"criteria":"Работает"}]}`
+		case strings.Contains(sys, "Выполни указанное поручение"):
+			workers.Add(1)
+			files := map[string]string{
+				"package.json":             `{"name":"agentum-fixture","version":"1.0.0","dependencies":{"local-value":"file:./local-value"},"scripts":{"build":"node build.js","test":"node test.js"}}`,
+				"local-value/package.json": `{"name":"local-value","version":"1.0.0","main":"index.js"}`,
+				"local-value/index.js":     "module.exports=1",
+				"test.js":                  `if(require('local-value')!==2)throw Error('Incorrect value from local-value/index.js')`,
+				"build.js":                 `const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('index.html','dist/index.html')`,
+				"index.html":               `<!doctype html><h1>Agentum test</h1><script>throw Error('broken-browser')</script>`,
+			}
+			var changes []map[string]string
+			for name, content := range files {
+				changes = append(changes, map[string]string{"path": name, "content": content})
+			}
+			data, _ := json.Marshal(map[string]any{"result": "Созданы файлы", "changes": changes})
+			reply = string(data)
+		case strings.Contains(sys, "Исправь сбой"):
+			var diag struct{ Diagnostic string }
+			json.Unmarshal([]byte(prompt), &diag)
+			switch fix.Add(1) {
+			case 1:
+				if !strings.Contains(diag.Diagnostic, "Incorrect value") {
+					t.Errorf("missing test error: %.1000s", diag.Diagnostic)
+				}
+				reply = `{"result":"Исправлен модуль","edits":[{"path":"local-value/index.js","old":"exports=1","new":"exports=2"}]}`
+			case 2:
+				if !strings.Contains(diag.Diagnostic, "broken-browser") {
+					t.Errorf("missing browser error: %.1000s", diag.Diagnostic)
+				}
+				reply = `{"result":"Исправлена страница","changes":[{"path":"index.html","content":"<!doctype html><h1>Ready</h1>"}]}`
+			default:
+				t.Errorf("unexpected repair %.800s", diag.Diagnostic)
+				reply = `{"result":"stop"}`
+			}
+		case strings.Contains(sys, "Исправь только формат"):
+			formats.Add(1)
+			if strings.Contains(prompt, "local-value") || !strings.Contains(prompt, "FORMAT_SAMPLE") || !strings.Contains(prompt, "error") {
+				t.Error("format retry contained project or missed failed answer")
+			}
+			reply = "FORMAT_SAMPLE still invalid <b>test</b>"
+		case strings.Contains(sys, "Проведи приёмку"):
+			if reviews.Add(1) == 1 && recoverReview {
+				reply = "FORMAT_SAMPLE original"
+				break
+			}
+			if !strings.Contains(prompt, "npm run test") || !strings.Contains(prompt, "при загрузке ошибок") {
+				t.Error("review has no verification log")
+			}
+			reply = "Итог\n```json\n" + `{"report":"Проверки пройдены","accepted":true}` + "\n```"
+		default:
+			t.Error("unexpected model prompt")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		data, _ := json.Marshal(reply)
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%s}}]}`, data)
+	}))
+	defer host.Close()
+	if err := os.Mkdir(filepath.Join(dir, ".agentum"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		".agentum/notify.json": `{"enabled":false}`,
+		"settings.json":        fmt.Sprintf(`{"model":"test/demo","providers":[{"name":"test","endpoint":%q,"models":["demo"]}]}`, host.URL+"/v1"),
+		"roles.json":           `{"version":1,"roles":[{"name":"Прораб","model":"test/demo","main":true}]}`,
+		"index.html":           "untouched",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := &syncBuffer{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, out, options{config: filepath.Join(dir, "settings.json"), workspace: dir, addr: "127.0.0.1:0", noOpen: true})
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	link := waitForLine(t, out, func(s string) bool { return strings.HasPrefix(s, "http://127.0.0.1:") })
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(browser), chromedp.UserDataDir(filepath.Join(dir, "browser")), remote.WebSocket)
+	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
+	defer stop()
+	session, closeTab := chromedp.NewContext(alloc)
+	defer closeTab()
+	test, timeout := context.WithTimeout(session, 68*time.Second)
+	defer timeout()
+	css := func(s string) chromedp.CSS { return chromedp.CSS(s) }
+	if err := chromedp.Do(test, chromedp.EmulateViewport(1480, 1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(test, chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.Click(css(`label:has(input[value=developer]) span`)), chromedp.SendKeys(css("#prompt"), "Сделать приложение"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-allow button"))); err != nil {
+		t.Fatal("plan", err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-dev-*")); len(matches) > 0 {
+		t.Fatal("ran before approval")
+	}
+	if recoverReview {
+		if err := chromedp.Do(test, chromedp.Click(css(".chat-run-actions button")), chromedp.WaitVisible(css(".retry-review .review-tests button"))); err != nil {
+			t.Fatal(err)
+		}
+		if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-dev-*")); len(matches) > 0 {
+			t.Fatal("ran before local approval")
+		}
+		raw, e := chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('.retry-review .review-raw pre').textContent`))
+		if e != nil || !strings.Contains(raw, "<b>test</b>") || formats.Load() != 1 {
+			t.Fatal("missing raw diagnostic", raw, e)
+		}
+		if err := chromedp.Do(test, chromedp.Click(css(".retry-review .review-tests button")), chromedp.WaitNotPresent(css(".retry-review"))); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := chromedp.Do(test, chromedp.Click(css(".dev-allow button"))); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	for i := 0; i < 95; i++ {
+		time.Sleep(500 * time.Millisecond)
+		status, _ = chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('.chat-run-state')?.textContent||""`))
+		if status == "Результат готов к приёмке" || status == "Задача остановлена" || status == "Требуется доработка" {
+			break
+		}
+	}
+	if plans.Load() != 1 || workers.Load() != 1 {
+		t.Fatal("repeated accepted stage")
+	}
+	if status != "Результат готов к приёмке" || fix.Load() != 2 {
+		info, _ := chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('.dev-panel')?.textContent+" "+document.querySelector('#status')?.textContent`))
+		t.Fatalf("state=%s fix=%d %.2500s", status, fix.Load(), info)
+	}
+	if p := os.Getenv("AGENTUM_DEV_CAPTURE"); p != "" {
+		_ = chromedp.Do(test, chromedp.Evaluate[chromedp.Void](`document.querySelector('.dev-panel').scrollIntoView({block:'start'})`))
+		image, e := chromedp.Run(test, chromedp.FullScreenshot(95))
+		if e == nil {
+			os.WriteFile(p, image, 0600)
+		}
+	}
+	path, err := chromedp.Run(test, chromedp.Text(css(".dev-path")))
+	if err != nil || filepath.Dir(path) != dir {
+		t.Fatal(path, err)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-dev-*")); len(matches) != 3 {
+		t.Fatalf("expected separate run directories, got %v", matches)
+	}
+	if err := chromedp.Do(test, chromedp.Click(css(".chat-run-actions button")), chromedp.WaitVisible(css(".dev-panel:not(.dev-allow)"))); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 30; i++ {
+		status, _ = chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('.chat-run-state')?.textContent||""`))
+		if status != "Результат готов к приёмке" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if status != "Готово" {
+		t.Fatal("release", status)
+	}
+	output, err := chromedp.Run(test, chromedp.Text(css(".web-preview .dev-path")))
+	if err != nil || output != filepath.Join(path, "dist") {
+		t.Fatal("verified output", output, err)
+	}
+	if err := chromedp.Do(test, chromedp.Click(css(".run-files .run-file-controls button")), chromedp.WaitVisible(css(".run-file-status.saved"))); err != nil {
+		t.Fatal(err)
+	}
+	if copies, _ := filepath.Glob(filepath.Join(dir, "Agentum-result-*")); len(copies) != 1 {
+		t.Fatal("copies", copies)
+	}
+	for file, expected := range map[string]string{filepath.Join(dir, "index.html"): "untouched", filepath.Join(path, "dist", "index.html"): "<!doctype html><h1>Ready</h1>"} {
+		if b, e := os.ReadFile(file); e != nil || string(b) != expected {
+			t.Fatal(file, e)
+		}
+	}
+}

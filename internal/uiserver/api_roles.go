@@ -12,6 +12,7 @@ import (
 
 	"agentum/internal/agentlog"
 	"agentum/internal/core"
+	"agentum/internal/mesh"
 	"agentum/internal/orchestr"
 	"agentum/internal/roles"
 )
@@ -38,7 +39,8 @@ type roleView struct {
 	StatusNote string `json:"statusNote,omitempty"`
 	// Reasoning is the reasoning effort the slot asks of its model, empty
 	// when the model decides on its own.
-	Reasoning string `json:"reasoning,omitempty"`
+	Reasoning      string `json:"reasoning,omitempty"`
+	LocalReasoning bool   `json:"localReasoning,omitempty"`
 }
 
 // rolesResponse is the payload of /api/roles.
@@ -82,6 +84,21 @@ func (s *Server) live(view *roleView) {
 	// here — otherwise the card would keep showing the value the file was
 	// written with and forget the switch on the next refresh.
 	view.Model = slot.Model()
+	view.LocalReasoning = s.localReasoning(view.Model)
+}
+
+func (s *Server) localReasoning(ref string) bool {
+	return ref != "" && s.network != nil && s.network.Registry != nil && !strings.HasPrefix(ref, mesh.Prefix) && s.network.LocalReasoning(ref)
+}
+
+func (s *Server) handleThinking(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	slot, ok := s.project.Slot(r.URL.Query().Get("role"))
+	if !ok || !s.localReasoning(slot.Model()) {
+		writeJSON(w, http.StatusOK, core.ThinkingPreview{})
+		return
+	}
+	writeJSON(w, http.StatusOK, slot.ThinkingPreview())
 }
 
 // handleGetRoles returns the role cards: the file when the interface may edit

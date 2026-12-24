@@ -42,6 +42,12 @@ const (
 	maxPrompt = 64 << 10
 	// maxBody bounds every JSON request body.
 	maxBody = 1 << 20
+	// maxBodyWithAttachments bounds the one body that may carry file
+	// attachments: up to 3 files of 8 MiB each on the data URL, so the whole
+	// JSON stays under 24 MiB of base64 plus the prompt. A file carries the
+	// same 8 MiB in front of Caddy (request_body max_size 8MiB); the extra
+	// room is only for /api/chat, every other endpoint keeps maxBody.
+	maxBodyWithAttachments = 24 << 20
 	// replayEvents is how many journal events a new /api/events subscriber
 	// receives before the live stream starts.
 	replayEvents = 100
@@ -65,7 +71,8 @@ type Confirmer interface {
 
 // Options builds a Server.
 type Options struct {
-	Network *network.Manager
+	Foundation *LocalFoundation
+	Network    *network.Manager
 	// Project is the running project the interface drives; required.
 	Project *orchestr.Project
 	// Journal is the event source of /api/events; nil uses the project one.
@@ -153,11 +160,12 @@ type Options struct {
 
 // Server is the HTTP front end of one running project. Use Handler to serve it.
 type Server struct {
-	network *network.Manager
-	project *orchestr.Project
-	journal *agentlog.Journal
-	usage   *usage.Tracker
-	confirm Confirmer
+	foundation *LocalFoundation
+	network    *network.Manager
+	project    *orchestr.Project
+	journal    *agentlog.Journal
+	usage      *usage.Tracker
+	confirm    Confirmer
 	// approveGate backs /api/approve; nil when the run has no switch.
 	approveGate *ApproveGate
 	ask         *Asker
@@ -223,6 +231,7 @@ func New(opts Options) (*Server, error) {
 		token = generated
 	}
 	s := &Server{
+		foundation:     opts.Foundation,
 		network:        opts.Network,
 		project:        opts.Project,
 		journal:        journal,
@@ -303,6 +312,13 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/network/discover", s.networkDiscover)
 	}
 	mux.HandleFunc("GET /api/slots", s.handleSlots)
+	if s.foundation != nil {
+		s.foundation.routes(mux)
+		mux.HandleFunc("GET /api/mcp", s.teamTools)
+		mux.HandleFunc("POST /api/mcp", s.teamTools)
+		mux.HandleFunc("POST /api/operator-link", s.operatorLink)
+		mux.HandleFunc("POST /mcp", s.foundation.operator.serve)
+	}
 	mux.HandleFunc("POST /api/chat", s.handleChat)
 	mux.HandleFunc("POST /api/spawn", s.handleSpawn)
 	mux.HandleFunc("POST /api/cancel", s.handleCancel)
@@ -321,6 +337,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/notify", s.handleSaveNotify)
 	mux.HandleFunc("POST /api/notify/test", s.handleNotifyTest)
 	mux.HandleFunc("GET /api/roles", s.handleGetRoles)
+	mux.HandleFunc("GET /api/roles/thinking", s.handleThinking)
 	mux.HandleFunc("POST /api/roles", s.handleSaveRoles)
 	mux.HandleFunc("GET /api/role-library", s.handleGetRoleLibrary)
 	mux.HandleFunc("POST /api/role-library", s.handleSaveRoleLibrary)
@@ -399,7 +416,14 @@ func (s *Server) claimSlot(role string) (bool, func()) {
 // decodeJSON reads one JSON request body. It reports false after answering the
 // client, and never reads more than the allowed body size.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody+1))
+	return decodeJSONWithLimit(w, r, dst, maxBody)
+}
+
+// decodeJSONWithLimit reads one JSON request body under the given limit. It
+// reports false after answering the client, and never reads more than
+// limit+1 bytes, so an oversized body is refused instead of buffered whole.
+func decodeJSONWithLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit+1))
 	if err := dec.Decode(dst); err != nil {
 		writeError(w, http.StatusBadRequest, "тело запроса не разобрано")
 		return false

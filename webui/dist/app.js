@@ -6,6 +6,7 @@
 // Plain ES2020 — EventSource for the journal, fetch for the rest — so the
 // project builds without Node or a bundler.
 
+const tokenKey = "agentum.token";
 const token = readToken();
 
 const state = {
@@ -32,10 +33,6 @@ function node(tag, className, text) {
   if (text !== undefined && text !== null) created.textContent = String(text);
   return created;
 }
-
-// tokenKey is where the session token is kept for the lifetime of the tab. The
-// token is a fragment, so a reload would otherwise lose it.
-const tokenKey = "agentum.token";
 
 // readToken takes the session token out of the URL fragment, keeps it for the
 // rest of the tab, and removes it from the address bar. A fragment never
@@ -67,6 +64,7 @@ function readToken() {
 // api performs one JSON request carrying the session token.
 async function api(path, options) {
   const init = { method: (options && options.method) || "GET", headers: {} };
+  if (options && options.headers) Object.assign(init.headers, options.headers);
   init.headers["X-Agentum-Token"] = token;
   if (options && options.body !== undefined) {
     init.headers["Content-Type"] = "application/json";
@@ -79,7 +77,7 @@ async function api(path, options) {
     throw new Error("сервер недоступен");
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "ошибка " + response.status);
+  if (!response.ok) throw new Error(data.error?.message || data.error || "ошибка " + response.status);
   return data;
 }
 
@@ -274,6 +272,7 @@ function renderRoleStrip(view) {
     const active = role.name === target;
     const watching = state.drawerRole === role.name;
     const card = node("button", "role-card" + (role.main ? " main" : "") + (active ? " active" : "") + (watching ? " watching" : ""));
+    card.dataset.role=role.name;
     card.type = "button";
     card.title = (role.readOnly ? "роль спецификации проекта; " : "") +
       "клик — работа роли, удержание — провайдер и модель";
@@ -320,7 +319,9 @@ function renderRoleStrip(view) {
     // reasoning effort, and it stays lit while an effort is set.
     const effort = node("button", "role-action effort" + (role.reasoning ? " on" : ""));
     effort.type = "button";
-    effort.title = role.reasoning
+    effort.title = role.reasoning === "none"
+      ? role.localReasoning ? "Без рассуждений · изменить" : "Авто · отключение рассуждений доступно для локальных моделей"
+      : role.reasoning
       ? "Усилие рассуждения: " + role.reasoning + " — нажмите, чтобы сменить"
       : "Усилие рассуждения: авто — нажмите, чтобы выбрать";
     effort.innerHTML = BRAIN_SVG;
@@ -344,9 +345,11 @@ function renderRoleStrip(view) {
     add.addEventListener("click", openRolePicker);
   }
   add.appendChild(node("span", null, "+ Роль"));
+  window.chatWorkflow?.teamCard(strip);
   strip.appendChild(add);
   updatePromptPlaceholder();
-  renderThread();
+  window.chatWorkflow?.sync();
+  window.chatWorkflow?.paintRoles();
 }
 
 // makeRoleMain marks one role as the main role of the open chat and applies
@@ -397,6 +400,8 @@ async function applyTeamToChat(roles, note) {
 // follow arrive on the live stream while the drawer is open.
 async function openRoleDrawer(name) {
   state.drawerRole = name;
+  clearChatThinking();
+  refreshChatThinking();
   state.drawerEvents = [];
   el("role-drawer").classList.remove("hidden");
   el("drawer-title").textContent = name;
@@ -419,10 +424,71 @@ async function openRoleDrawer(name) {
   renderDrawer();
 }
 
+// Only the volatile local preview goes here, never the chat transcript.
+function showThinking(box, data, before = null) {
+  let stream = box.querySelector(".thinking-stream");
+  if (!data?.Text && !data?.Ignored) {
+    stream?.remove();
+    return;
+  }
+  if (!stream) {
+    stream = node("div", "thinking-stream");
+    const details = node("details");
+    details.open = true;
+    const title = node("summary", "", "Рассуждения · локальный API");
+    title.title = "Последние 16 КиБ. Доступны только во время выполнения.";
+    details.append(title, node("pre"));
+    stream.append(node("div", "thinking-warning"), details);
+    box.insertBefore(stream, before);
+  }
+  const warnings = [];
+  if (data.Loop) warnings.push("Возможен цикл. Фрагмент повторился 4 раза подряд.");
+  if (data.Ignored) warnings.push("Сервер прислал рассуждения при отключённом режиме.");
+  stream.querySelector(".thinking-warning").textContent = warnings.join(" ");
+  const details = stream.querySelector("details");
+  details.hidden = !data.Text;
+  const pre = details.querySelector("pre");
+  if (pre.textContent !== (data.Text || "")) {
+    const follow = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+    pre.textContent = data.Text || "";
+    if (follow) pre.scrollTop = pre.scrollHeight;
+  }
+}
+
+let thinkingRequest;
+function clearChatThinking() {
+  thinkingRequest = null;
+  const box = el("drawer-thinking");
+  box.replaceChildren();
+  box.hidden = true;
+}
+async function refreshChatThinking() {
+  const name = state.drawerRole;
+  if (!name || thinkingRequest) return;
+  const role = state.roles.find(r => r.name === name);
+  const box = el("drawer-thinking");
+  if (!role?.localReasoning) return clearChatThinking();
+  const request = thinkingRequest = {};
+  try {
+    const data = await api("/api/roles/thinking?role=" + encodeURIComponent(name));
+    if (request !== thinkingRequest || state.drawerRole !== name) return;
+    box.hidden = !data.Text && !data.Ignored;
+    showThinking(box, data);
+  } catch {
+    if (request === thinkingRequest) clearChatThinking();
+  } finally {
+    if (request === thinkingRequest) thinkingRequest = null;
+  }
+}
+setInterval(refreshChatThinking, 1000);
+
 // closeRoleDrawer shuts the drawer and forgets its events.
 function closeRoleDrawer() {
   if (!state.drawerRole) return;
   state.drawerRole = "";
+  clearChatThinking();
+  el("drawer-workflow").replaceChildren();
+  delete el("drawer-workflow").dataset.key;
   state.drawerEvents = [];
   el("role-drawer").classList.add("hidden");
   renderRoleStrip({ roles: state.roles, main: state.main, readOnly: state.rolesReadOnly });
@@ -440,6 +506,12 @@ function wireDrawerResize() {
   const handle = el("drawer-resize");
   const drawer = el("role-drawer");
   const saved = Number(window.localStorage.getItem(drawerWidthKey)) || 0;
+  const fitDrawer=()=>{
+    const width=drawer.getBoundingClientRect().width;
+    document.documentElement.style.setProperty("--drawer-space",width&&innerWidth-width>=780?width+"px":"0px");
+  };
+  new ResizeObserver(fitDrawer).observe(drawer);
+  window.addEventListener("resize",fitDrawer);
   if (saved >= 280) drawer.style.width = saved + "px";
   handle.addEventListener("pointerdown", (event) => {
     event.preventDefault();
@@ -520,7 +592,7 @@ function renderDrawer() {
   list.textContent = "";
   const events = state.drawerEvents;
   if (!events.length) {
-    el("drawer-status").textContent = "журнал пуст: роль ещё ничего не делала";
+    el("drawer-status").textContent = "В журнале обычного чата пока нет записей";
     return;
   }
   el("drawer-status").textContent = "записей: " + events.length +
@@ -1082,6 +1154,7 @@ async function openRoleEditor(index, fromPicker) {
 
 // closeRoleEditor hides the editor and gives the composer the focus back.
 function closeRoleEditor() {
+  flushRoleAutosave();
   el("role-modal").classList.add("hidden");
   el("prompt").focus();
 }
@@ -1091,6 +1164,7 @@ function closeRoleEditor() {
 // everything, so a change of heart does not lose the place. When it came from
 // somewhere else (settings, a chat card), the editor simply closes.
 function backFromRoleEditor() {
+  flushRoleAutosave();
   el("role-modal").classList.add("hidden");
   if (rolePickerFrom) {
     rolePickerFrom = false;
@@ -1136,12 +1210,12 @@ function renderRolePickerList(roles) {
     card.type = "button";
     const head = node("div", "role-picker-head");
     head.appendChild(node("span", "role-picker-name", role.name));
-    if (inChat) head.appendChild(node("span", "role-picker-badge", "в чате"));
+    if (inChat) head.appendChild(node("span", "role-picker-badge", "+ ещё"));
     card.appendChild(head);
     card.appendChild(node("div", "role-picker-model muted", role.model || "модель не выбрана"));
     if (role.system) card.appendChild(node("div", "role-picker-system muted", role.system));
-    if (inChat) card.disabled = true;
-    else card.addEventListener("click", () => addRoleFromLibrary(role));
+    if (inChat) card.title = "Добавить ещё один экземпляр роли";
+    card.addEventListener("click", () => addRoleFromLibrary(role));
     list.appendChild(card);
   }
 }
@@ -1151,16 +1225,15 @@ function renderRolePickerList(roles) {
 // the new team live, so the conversation continues without a restart.
 async function addRoleFromLibrary(role) {
   const status = el("role-picker-status");
-  if (state.roles.some((item) => item.name === role.name)) {
-    status.textContent = "роль «" + role.name + "» уже в чате";
-    return;
-  }
+  const taken = new Set(state.roles.map(item => item.name.toLowerCase()));
+  let name = role.name;
+  for (let i=2;taken.has(name.toLowerCase());i++) name = role.name + " " + i;
   status.textContent = "добавляю…";
   const roles = state.roles
     .filter((item) => !item.readOnly)
     .map((item) => ({ name: item.name, model: item.model, system: item.system, tools: item.tools, main: !!item.main, limits: item.limits, reasoning: item.reasoning || "" }));
   roles.push({
-    name: role.name, model: role.model || "", system: role.system || "",
+    name, model: role.model || "", system: role.system || "",
     tools: role.tools || [], main: false, limits: role.limits, reasoning: role.reasoning || "",
   });
   // A team without a main role cannot take questions, so the first card
@@ -1172,12 +1245,10 @@ async function addRoleFromLibrary(role) {
   // The team of the open chat takes the new card, so the chat keeps its own
   // team and a restart into the new one does not bounce back to the old.
   const dialog = currentDialog();
-  if (Array.isArray(dialog.roles)) {
-    dialog.roles = roles;
-    saveDialogs();
-  }
   try {
     await api("/api/roles", { method: "POST", body: { roles: roles } });
+    dialog.roles = roles;
+    saveDialogs();
     closeRolePicker();
     refresh();
   } catch (err) {
@@ -1223,7 +1294,7 @@ async function openRoleLibEditor(index) {
 // saveLibraryRole writes the draft back into the catalog and saves the whole
 // list; a rename replaces the entry under the old name because the list is
 // sent in full. A copy in the chat is not touched: it keeps its own team.
-async function saveLibraryRole() {
+async function saveLibraryRole(automatic=false) {
   const name = el("role-name").value.trim();
   if (!name) {
     el("role-status").textContent = "укажите название роли";
@@ -1243,7 +1314,7 @@ async function saveLibraryRole() {
     await api("/api/role-library", { method: "POST", body: { roles: roles } });
     roleLibCache = roles.map((role) => ({ ...role }));
     el("role-status").textContent = "сохранено";
-    setTimeout(closeRoleEditor, 400);
+    if(!automatic)setTimeout(closeRoleEditor, 400);
   } catch (err) {
     el("role-status").textContent = err.message;
   }
@@ -1291,13 +1362,13 @@ function liveRoleIndex(index) {
 // validates the document and applies the new team live, so the change is live
 // without a restart. A role of a project specification is read-only, so it is
 // never written back.
-async function saveRole() {
+async function saveRole(automatic=false) {
   const name = el("role-name").value.trim();
   if (!name) {
     el("role-status").textContent = "укажите название роли";
     return;
   }
-  if (roleEdit >= 0 && state.roles[roleEdit].readOnly) {
+  if (roleEdit >= 0 && state.roles[roleEdit]?.readOnly) {
     el("role-status").textContent = "эту роль задаёт спецификация проекта: она только для чтения";
     return;
   }
@@ -1329,11 +1400,33 @@ async function saveRole() {
       el("role-status").textContent = saved.note;
       return;
     }
-    closeRoleEditor();
+    if(!automatic)closeRoleEditor();
+    else el("role-status").textContent="Изменения сохранены";
     await refresh();
   } catch (err) {
     el("role-status").textContent = err.message;
   }
+}
+
+let roleAutosaveTimer=0;
+let roleSaveQueue=Promise.resolve();
+function persistRoleEdit(automatic) {
+  const draft=roleDraft;
+  const dialog=state.current;
+  clearTimeout(roleAutosaveTimer);
+  roleAutosaveTimer=0;
+  roleSaveQueue=roleSaveQueue.then(async()=>{
+    if(roleDraft!==draft||(!roleLibMode&&state.current!==dialog))return;
+    await (roleLibMode ? saveLibraryRole(automatic) : saveRole(automatic));
+  });
+}
+function flushRoleAutosave(){
+  if(roleAutosaveTimer)persistRoleEdit(true);
+}
+function queueRoleAutosave(){
+  if(roleLibMode?roleLibEdit<0:roleEdit<0)return;
+  clearTimeout(roleAutosaveTimer);
+  roleAutosaveTimer=setTimeout(()=>persistRoleEdit(true),650);
 }
 
 // deleteRole removes the edited card from the list and saves it. The chat may
@@ -1374,6 +1467,44 @@ async function deleteRole() {
 // open: the providers as editable objects, and the active tab.
 let settingsDoc = null;
 let settingsTab = "form";
+const settingsAutosaves = new Map();
+const savedSettings = new Map();
+let settingsWrite = Promise.resolve();
+
+function providerSettingsBody(restart=false) {
+  if (!settingsDoc) throw new Error("настройки ещё не загружены");
+  const providers=settingsDoc.providers.map(providerToJSON);
+  for (const p of providers) {
+    if(!p.name||(!p.endpoint&&!["chatgpt","anthropic","qwen"].includes(p.auth))) {
+      throw new Error("у каждого провайдера нужны имя и endpoint");
+    }
+  }
+  return {providers,restart};
+}
+
+function settingsAutosave(tab) {
+  const previous=settingsAutosaves.get(tab);
+  if(previous)clearTimeout(previous);
+  settingsAutosaves.set(tab,setTimeout(()=>{
+    settingsAutosaves.delete(tab);
+    let derived;
+    try {
+      derived=tab==="form"?providerSettingsBody():{text:el("settings-text").value};
+      if(tab==="json")JSON.parse(derived.text);
+    } catch {return;}
+    const body=JSON.stringify(derived);
+    settingsWrite=settingsWrite.then(async()=>{
+      if(savedSettings.get(tab)===body)return;
+      const visible=el("provider-edit-modal").classList.contains("hidden")?el("settings-modal-status"):el("provider-edit-status");
+      try{
+        const result=await api(tab==="form"?"/api/providers":"/api/settings",{method:"POST",body:derived});
+        savedSettings.set(tab,body);
+        savedSettings.delete(tab==="form"?"json":"form");
+        visible.textContent=result.note||"Изменения сохранены";
+      }catch(e){visible.textContent=e.message}
+    });
+  },600));
+}
 
 // openSettings loads the settings into the dialog and shows the form tab.
 async function openSettings(tab) {
@@ -1394,6 +1525,7 @@ async function openSettings(tab) {
       model: data.model || "",
       providers: (data.providers || []).map(cloneProvider),
     };
+    try{savedSettings.set("form",JSON.stringify(providerSettingsBody()))}catch{}
     el("settings-modal-status").textContent = "";
     renderProvidersForm();
   } catch (err) {
@@ -1449,6 +1581,7 @@ function providerToJSON(cfg) {
 // editor, and the notifications; the roles tab draws its list when it becomes
 // visible and the notifications tab loads its config.
 const SETTINGS_TITLES = {
+  economy: "Оптимизация токенов",
   form: "Провайдеры и модели",
   network: "Вычислительная сеть",
   roles: "Роли",
@@ -1476,6 +1609,7 @@ const SETTINGS_TABS = [
   ["form", "tab-providers", "pane-form"],
   ["network", "tab-network", "pane-network"],
   ["roles", "tab-roles", "pane-roles"],
+  ["economy", "tab-economy", "pane-economy"],
   ["notify", "tab-notify", "pane-notify"],
   ["appearance", "tab-appearance", "pane-appearance"],
   ["json", "tab-json", "pane-json"],
@@ -1490,7 +1624,8 @@ function syncTabs() {
   if (settingsTab === "json") loadSettingsText();
   if (settingsTab === "roles") renderRolesList();
   if (settingsTab === "notify") loadNotifyConfig();
-  el("settings-save-apply").classList.toggle("hidden", settingsTab === "network");
+  if(settingsTab==="economy")window.chatWorkflow?.openEconomy();
+  el("settings-save-apply").classList.toggle("hidden", settingsTab === "network"||settingsTab==="economy");
   if (settingsTab === "network") openNetwork();
   else stopNetworkView();
   if (settingsTab === "appearance") loadAppearanceConfig();
@@ -1872,6 +2007,7 @@ async function renderRolesList() {
 
 // renderProvidersForm draws the provider cards from the form state.
 function renderProvidersForm() {
+  if(settingsDoc)settingsAutosave("form");
   const list = el("providers");
   list.textContent = "";
   if (!settingsDoc.providers.length) {
@@ -2270,6 +2406,7 @@ async function loadProviderModels(cfg, chipsBox, statusEl) {
 
 // renderModelChips redraws the model chips of one card.
 function renderModelChips(box, cfg) {
+  if(settingsDoc)settingsAutosave("form");
   box.textContent = "";
   if (!cfg.models.length) {
     box.appendChild(node("span", "item-body muted", "модели не заданы — ссылка вида имя/модель работает, список необязателен"));
@@ -2299,27 +2436,22 @@ function closeSettings() {
 
 // saveSettings saves the active tab: the form state or the JSON text.
 async function saveSettings(restart) {
+  if(settingsTab==="economy")return window.chatWorkflow?.saveEconomy();
   if (settingsTab === "network") return saveNetwork(false);
   const status = el("settings-modal-status");
+  const scheduled=settingsAutosaves.get(settingsTab);
+  clearTimeout(scheduled);
+  settingsAutosaves.delete(settingsTab);
+  await settingsWrite;
   status.textContent = restart ? "сохраняю и перезапускаю…" : "сохраняю…";
   try {
     let data;
     if (settingsTab === "json") {
       data = await api("/api/settings", { method: "POST", body: { text: el("settings-text").value, restart: !!restart } });
     } else {
-      if (!settingsDoc) throw new Error("настройки ещё не загружены");
-      const providers = settingsDoc.providers.map(providerToJSON);
-      for (const provider of providers) {
-        // The subscription and Anthropic providers carry their own address:
-        // an empty endpoint is fine for them.
-        const selfKnown = provider.auth === "chatgpt" || provider.auth === "anthropic" || provider.auth === "qwen";
-        if (!provider.name || (!provider.endpoint && !selfKnown)) {
-          throw new Error("у каждого провайдера нужны имя и endpoint");
-        }
-      }
       data = await api("/api/providers", {
         method: "POST",
-        body: { providers: providers, restart: !!restart },
+        body: providerSettingsBody(!!restart),
       });
     }
     status.textContent = data.note || "сохранено";
@@ -2349,6 +2481,7 @@ function cleanDialogs(raw) {
       id: item.id,
       title: item.title || "Диалог",
       role: item.role || "",
+      mode: ["single","developer","operator"].includes(item.mode) ? item.mode : "single",
       // The team of this chat: an array when the dialog knows one, and absent
       // on a dialog made before teams became per-chat — such a dialog takes
       // the live team as its own when the page first sees it.
@@ -2401,7 +2534,7 @@ async function initDialogs() {
   const wanted = localStorage.getItem(currentKey) || "";
   state.current = dialogs.some((item) => item.id === wanted) ? wanted : dialogs[dialogs.length - 1].id;
   renderDialogs();
-  renderThread();
+  renderThread(true);
   updatePromptPlaceholder();
   // The live run must carry the team of the open dialog. The live list is
   // loaded first, so a legacy dialog is seeded from a team that exists.
@@ -2494,7 +2627,7 @@ function newDialog(notify) {
   state.current = dialog.id;
   if (notify !== false) saveDialogs();
   renderDialogs();
-  renderThread();
+  renderThread(true);
   updatePromptPlaceholder();
   return dialog;
 }
@@ -2516,7 +2649,7 @@ function selectDialog(id) {
   state.current = id;
   saveDialogs();
   renderDialogs();
-  renderThread();
+  renderThread(true);
   updatePromptPlaceholder();
   applyDialogTeam();
 }
@@ -2538,7 +2671,7 @@ function deleteDialog(id) {
   }
   saveDialogs();
   renderDialogs();
-  renderThread();
+  renderThread(true);
   updatePromptPlaceholder();
   // The opened dialog may carry a team of its own; the run follows it.
   applyDialogTeam();
@@ -2561,6 +2694,7 @@ const BRAIN_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" s
 // «авто» — the model decides; the rest are the levels the providers speak.
 const REASONING_EFFORTS = [
   { value: "", label: "Авто — модель решает" },
+  { value: "none", label: "Без рассуждений" },
   { value: "minimal", label: "Минимальное" },
   { value: "low", label: "Низкое" },
   { value: "medium", label: "Среднее" },
@@ -2578,10 +2712,14 @@ function openReasoningMenu(role, button) {
   const menu = node("div", "reasoning-menu");
   reasoningMenu = menu;
   for (const option of REASONING_EFFORTS) {
+    if (option.value === "none" && !role.localReasoning) continue;
     const item = node("button");
     item.type = "button";
+    item.dataset.effort = option.value;
+    if (option.value === "none") item.title = "Со следующей попытки, в том числе после паузы. Поддержка зависит от модели и сервера.";
     item.textContent = option.label;
-    if ((role.reasoning || "") === option.value) item.classList.add("on");
+    const active = role.reasoning === "none" && !role.localReasoning ? "" : role.reasoning || "";
+    if (active === option.value) item.classList.add("on");
     item.addEventListener("click", () => {
       closeReasoningMenu();
       setRoleReasoning(role.name, option.value);
@@ -2621,20 +2759,21 @@ function closeReasoningMenu() {
 // model switch does, and the strip redraws with the lit corner button.
 async function setRoleReasoning(name, effort) {
   if (state.rolesReadOnly) return;
+  const dialog = currentDialog();
   try {
     const data = await api("/api/reasoning", { method: "POST", body: { role: name, reasoning: effort } });
+    if (dialog !== currentDialog()) return;
     const role = state.roles.find((item) => item.name === name);
     if (role) role.reasoning = data.reasoning || effort;
-    const dialog = currentDialog();
     if (dialog && Array.isArray(dialog.roles)) {
       const card = dialog.roles.find((item) => item.name === name);
       if (card) card.reasoning = data.reasoning || effort;
       saveDialogs();
     }
-    el("status").textContent = effort
-      ? "роль «" + name + "»: усилие рассуждения — " + effort
-      : "роль «" + name + "»: усилие рассуждения — авто";
+    const label = REASONING_EFFORTS.find(x => x.value === effort)?.label;
+    el("status").textContent = name + " · " + label + " · со следующего запроса";
     renderRoleStrip({ roles: state.roles, main: state.main, readOnly: state.rolesReadOnly });
+    if (role?.localReasoning) await window.chatWorkflow?.syncReasoning(role);
   } catch (err) {
     el("status").textContent = "усилие рассуждения: " + err.message;
   }
@@ -2809,10 +2948,18 @@ function thread() {
 // append without rebuilding the whole thread.
 function messageNode(item) {
   const box = node("div", "msg " + item.kind);
-  if (item.who) box.appendChild(node("div", "who", item.who));
+  if (item.who) box.appendChild(node("div", "who", item.kind==="user"?"Вы":item.who));
+  const body=node("div","msg-body");
   item.textNode = document.createTextNode(item.text);
-  box.appendChild(item.textNode);
+  body.appendChild(item.textNode);
+  // The attachments of a sent question ride under its text in the thread.
+  if (Array.isArray(item.attachments) && item.attachments.length) {
+    box.appendChild(attachmentStrip(item.attachments));
+  }
+  box.appendChild(body);
   item.el = box;
+  if (item.kind==="answer" && item.text && !item.streaming) renderChatText(body,item.text);
+  if (item.job) window.chatWorkflow?.mount(item,box);
   return box;
 }
 
@@ -2820,8 +2967,9 @@ function messageNode(item) {
 // follows the new bubble only while the reader stays near the bottom: someone
 // scrolled up to re-read is left in place. force drags the view down whatever
 // the position — the user's own question always arrives in sight.
-function addMessage(kind, who, text, force) {
+function addMessage(kind, who, text, force, attachments) {
   const item = { kind: kind, who: who, text: text };
+  if (attachments && attachments.length) item.attachments = attachments.map(({name,mime,size})=>({name,mime,size}));
   thread().push(item);
   const list = el("messages");
   // The position is measured before the append: a tall new bubble must not
@@ -2841,12 +2989,19 @@ function nearBottom() {
   return list.scrollHeight - list.scrollTop - list.clientHeight < 80;
 }
 
-// renderThread redraws the messages of the selected slot.
-function renderThread() {
+// renderThread redraws the messages of the selected slot. It scrolls down only
+// for a deliberate switch: opening a dialog, a new chat, or the startup load.
+// A bare redraw must not fight a reader who scrolled up — the periodic refresh
+// reaches here through renderRoleStrip, and dragging the view down on every
+// tick is exactly the auto-scroll bug. Callers that mean "land at the bottom"
+// pass scrollDown.
+function renderThread(scrollDown) {
   const list = el("messages");
   list.textContent = "";
   for (const item of thread()) list.appendChild(messageNode(item));
-  list.scrollTop = list.scrollHeight;
+  window.chatWorkflow?.sync();
+  window.chatWorkflow?.paintRoles();
+  if (scrollDown) list.scrollTop = list.scrollHeight;
 }
 
 // paint refreshes the text of one message in place. The streaming view only
@@ -2871,20 +3026,23 @@ function markError(item, text) {
 
 // ask sends one question to the main role and streams the answer: the other
 // roles receive their work from it as tasks, never from the user directly.
-async function ask(prompt) {
+async function ask(prompt, attachments) {
   if (state.busy || !state.main) return;
   setBusy(true);
   touchDialog(prompt);
   // The user's own question drags the view down even from the top of a long
   // thread; the answer that streams in follows only while the reader stays.
-  addMessage("user", state.main, prompt, true);
+  addMessage("user", state.main, prompt, true, attachments);
   const answer = addMessage("answer", state.main, "");
+  Object.defineProperty(answer,"streaming",{value:true,writable:true});
   state.abort = new AbortController();
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Agentum-Token": token },
-      body: JSON.stringify({ prompt: prompt }),
+      // The attachments join the existing chat body as one more field; the
+      // prompt stays the field the server has always read.
+      body: JSON.stringify({prompt,attachments:attachments?.length?attachments:undefined,MCP:window.chatWorkflow?.takeTools()}),
       signal: state.abort.signal,
     });
     if (!response.ok) {
@@ -2900,6 +3058,8 @@ async function ask(prompt) {
       markError(answer, err && err.message ? err.message : String(err));
     }
   } finally {
+    answer.streaming=false;
+    if(answer.kind==="answer")renderChatText(answer.el?.querySelector(".msg-body"),answer.text);
     state.abort = null;
     state.taskID = "";
     setBusy(false);
@@ -3138,18 +3298,292 @@ async function refresh() {
     renderContour(info);
     renderRoleStrip(rolesView);
     renderProjects(projectsView);
+    el("board-open").hidden = !info.foundation;
+    window.chatWorkflow?.availability(info.foundation,info.workspace);
   } catch (err) {
     el("conn").textContent = err.message;
   }
 }
 
-// submitPrompt sends the text of the composer.
+// ===== Вложения: файлы к сообщению =====
+// The composer carries files as data URLs in pendingAttachments; they ride the
+// existing chat body as one more field, so the streaming, the journal, and
+// every endpoint stay untouched. Plain FileReader and fetch — no libraries.
+
+// MAX_ATTACHMENT_BYTES is 8 MiB, the same limit Caddy enforces on the request
+// body (request_body max_size 8MiB), so the client rejects what the server
+// would drop anyway. The check weighs the data URL, the whole JSON body grows
+// with the base64 overhead and nothing more.
+const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024 - 128;
+
+// TEXT_ATTACHMENT_BYTES keeps the inline text kinds small: up to ~64 KiB of
+// source travel in the same attachments array, a bigger file is refused with
+// the same clear message as an unsupported type.
+const TEXT_ATTACHMENT_BYTES = 64 * 1024;
+
+// MAX_ATTACHMENT_COUNT and MAX_ATTACHMENT_TOTAL are the limits the backend
+// enforces on one request: no more than three attachments, and no more than
+// 16 MiB across them. The browser cuts them off first, so the user never sees
+// the server refuse a pile of files.
+const MAX_ATTACHMENT_COUNT = 3;
+const MAX_ATTACHMENT_TOTAL = 12 * 1024 * 1024 - 512;
+
+// ATTACH_MIMES are the accepted types: images and small text kinds. The map
+// holds the emoji the non-image previews wear.
+const ATTACH_MIMES = {
+  "application/pdf": "PDF",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX",
+  "application/vnd.oasis.opendocument.text": "ODT",
+  "image/png": "🖼", "image/jpeg": "🖼", "image/webp": "🖼", "image/gif": "🖼",
+  "text/plain": "📄", "text/markdown": "📄", "application/json": "🧾", "text/csv": "📊",
+};
+
+// pendingAttachments holds the files picked for the next message: one entry
+// per file — { name, mime, size, data, thumb }, where data is the full
+// "data:<mime>;base64,..." and thumb the small copy drawn in the previews.
+let pendingAttachments = [];
+
+// attachmentKindOf validates one file by its MIME type: images and the small
+// text kinds are accepted, everything else gets a clear Russian refusal.
+function attachmentKindOf(mime) {
+  if(["PDF","DOCX","ODT"].includes(ATTACH_MIMES[mime]))return "document";
+  if (ATTACH_MIMES[mime]) return mime.indexOf("image/") === 0 ? "image" : "text";
+  return "";
+}
+
+// humanSize formats a byte count the way the file cards read.
+function humanSize(bytes) {
+  if (bytes < 1024) return bytes + " Б";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " КБ";
+  return (bytes / (1024 * 1024)).toFixed(1) + " МиБ";
+}
+
+// readAsDataURL reads one file into its data URL.
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error || new Error("не удалось прочитать файл"));
+    reader.readAsDataURL(file);
+  });
+}
+
+// shrinkImage re-encodes an image down to fit at most maxPx on its long side,
+// so a phone photo becomes a thumbnail the tray and the history can draw. A
+// canvas that refuses (a broken image, a tainted context) simply fails the
+// promise, and the caller keeps the original data.
+function shrinkImage(dataUrl, maxPx) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      try {
+        const scale = Math.min(1, maxPx / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.8));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    image.onerror = () => reject(new Error("не удалось открыть изображение"));
+    image.src = dataUrl;
+  });
+}
+
+// addFiles validates the picked files and stages the good ones in the tray.
+// Every check runs before anything is sent, so a rejected file never breaks
+// the chat: the tray keeps what passed and the status line reports the rest.
+async function addFiles(fileList) {
+  const status = el("status");
+  const notes = [];
+  // The tally follows what the tray already holds; a file rejected below is
+  // never counted, so only the staged ones weigh against the limits.
+  let trayCount = pendingAttachments.length;
+  let trayBytes = pendingAttachments.reduce((sum, item) => sum + item.size, 0);
+  for (const file of Array.from(fileList || [])) {
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      notes.push("«" + file.name + "» превышает лимит 6 МиБ");
+      continue;
+    }
+    const ext = file.name.split(".").at(-1).toLowerCase();
+    const known = {pdf:"application/pdf",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",odt:"application/vnd.oasis.opendocument.text",md:"text/markdown",txt:"text/plain",csv:"text/csv",json:"application/json"};
+    const mime = Object.hasOwn(known,ext)?known[ext]:file.type||"";
+    const kind = attachmentKindOf(mime);
+    if (!kind) {
+      notes.push(ext==="doc"?"«"+file.name+"»: сохраните старый документ Word как DOCX":"этот тип файла не поддерживается: «" + file.name + "»");
+      continue;
+    }
+    if (kind === "text" && file.size > TEXT_ATTACHMENT_BYTES) {
+      notes.push("«" + file.name + "»: текст больше 64 КиБ — не приложен");
+      continue;
+    }
+    if (trayCount >= MAX_ATTACHMENT_COUNT) {
+      notes.push("«" + file.name + "»: можно приложить не больше 3 файлов");
+      continue;
+    }
+    if (trayBytes + file.size > MAX_ATTACHMENT_TOTAL) {
+      notes.push("«" + file.name + "»: суммарно можно приложить до 12 МиБ");
+      continue;
+    }
+    try {
+      const source = file.type===mime?file:new Blob([file],{type:mime});
+      const data = await readAsDataURL(source);
+      let thumb = "";
+      if (kind === "image") {
+        thumb = await shrinkImage(data, 64).catch(() => data);
+      }
+      pendingAttachments.push({ name: file.name, mime: mime, size: file.size, data: data, thumb: thumb });
+      trayCount += 1;
+      trayBytes += file.size;
+    } catch (err) {
+      notes.push("«" + file.name + "»: " + (err && err.message ? err.message : "ошибка чтения"));
+    }
+  }
+  renderTray();
+  updateSendButton();
+  if (notes.length) status.textContent = notes.join("; ");
+}
+
+// clearTray empties the staged attachments and redraws the tray.
+function clearTray() {
+  pendingAttachments = [];
+  renderTray();
+  updateSendButton();
+}
+
+// attachmentStrip draws one row of attachment previews, the same look the
+// tray and the history share: a thumbnail or a type icon, the name, and the
+// size. withRemove adds the cross that drops the file from the tray.
+function attachmentStrip(items, withRemove, onRemove) {
+  const strip = node("div", "attach-strip");
+  for (const item of items) {
+    const chip = node("span", "attach-chip" + (item.mime.indexOf("image/") === 0 ? " image" : ""));
+    if (item.mime.indexOf("image/") === 0) {
+      // The thumbnail is the small copy when one exists; the full data URL is
+      // the fallback for images a canvas refused.
+      const img = node("img", "attach-thumb");
+      if(item.thumb||item.data)img.src = item.thumb || item.data;
+      else {chip.appendChild(node("span","attach-icon","▧"))}
+      img.alt = item.name;
+      img.title = item.name;
+      if(item.thumb||item.data)chip.appendChild(img);
+    } else {
+      chip.appendChild(node("span", "attach-icon", ATTACH_MIMES[item.mime] || "📎"));
+    }
+    chip.appendChild(node("span", "attach-name", item.name));
+    chip.appendChild(node("span", "attach-size muted", humanSize(item.size)));
+    if (withRemove) {
+      const cross = node("button", "attach-x", "×");
+      cross.type = "button";
+      cross.title = "убрать вложение";
+      cross.addEventListener("click", () => onRemove(item));
+      chip.appendChild(cross);
+    }
+    strip.appendChild(chip);
+  }
+  return strip;
+}
+
+// renderTray redraws the preview row above the composer; an empty tray keeps
+// the row hidden, so the input area never grows on its own.
+function renderTray() {
+  const tray = el("attach-tray");
+  tray.textContent = "";
+  tray.classList.toggle("hidden", !pendingAttachments.length);
+  if (!pendingAttachments.length) return;
+  tray.appendChild(attachmentStrip(pendingAttachments, true, (item) => {
+    const at = pendingAttachments.indexOf(item);
+    if (at >= 0) pendingAttachments.splice(at, 1);
+    renderTray();
+    updateSendButton();
+  }));
+}
+
+// readTray turns the staged files into the wire shape of the attachments:
+// { name, mime, size, data } with data as "data:<mime>;base64,...". The small
+// thumbnail copy stays a UI-only field and does not travel.
+function readTray() {
+  return pendingAttachments.map((item) => ({ name: item.name, mime: item.mime, size: item.size, data: item.data }));
+}
+
+// wireAttachments connects the three ways files reach the composer: the
+// paperclip button, the drop onto the chat, and the paste of an image.
+function wireAttachments() {
+  const chat = document.querySelector(".chat");
+  const hint = el("drop-hint");
+  let dragDepth = 0;
+  el("attach").addEventListener("click", () => el("attach-input").click());
+  el("attach-input").addEventListener("change", () => {
+    addFiles(el("attach-input").files);
+    // The same file must be pickable twice in a row.
+    el("attach-input").value = "";
+  });
+  // The drop covers the whole chat column; the counter keeps the highlight on
+  // while the cursor travels over children that re-raise dragleave.
+  chat.addEventListener("dragenter", (event) => {
+    if (!event.dataTransfer || Array.prototype.indexOf.call(event.dataTransfer.types, "Files") < 0) return;
+    event.preventDefault();
+    dragDepth += 1;
+    hint.classList.remove("hidden");
+    chat.classList.add("dragover");
+  });
+  chat.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer || Array.prototype.indexOf.call(event.dataTransfer.types, "Files") < 0) return;
+    event.preventDefault();
+  });
+  chat.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) {
+      hint.classList.add("hidden");
+      chat.classList.remove("dragover");
+    }
+  });
+  chat.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dragDepth = 0;
+    hint.classList.add("hidden");
+    chat.classList.remove("dragover");
+    if (event.dataTransfer && event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
+  });
+  // The paste grabs images out of the clipboard; typed text is left alone.
+  document.addEventListener("paste", (event) => {
+    const items = (event.clipboardData && event.clipboardData.items) || [];
+    const files = [];
+    for (const item of items) {
+      if (item.kind !== "file") continue;
+      const file = item.getAsFile();
+      if (file) files.push(file);
+    }
+    if (!files.length) return;
+    event.preventDefault();
+    addFiles(files);
+  });
+}
+
+// submitPrompt sends the text of the composer with the staged attachments.
 function submitPrompt() {
   const input = el("prompt");
   const text = input.value.trim();
-  if (!text || state.busy) return;
+  const attachments = readTray();
+  // The tray counts as something to send, like the text does.
+  if ((!text && !attachments.length) || state.busy) return;
+  if(window.chatWorkflow?.submit(text,attachments))return;
+  // The safety net: files dropped or pasted in one tick may have slipped past
+  // the checks of addFiles, so the limits are weighed once more before the
+  // request — the server never has to refuse the pile itself.
+  const totalBytes = attachments.reduce((sum, item) => sum + item.size, 0);
+  if (attachments.length > MAX_ATTACHMENT_COUNT || totalBytes > MAX_ATTACHMENT_TOTAL) {
+    clearTray();
+    el("status").textContent = attachments.length > MAX_ATTACHMENT_COUNT
+      ? "не больше 3 вложений в одном сообщении — уберите лишние из лотка"
+      : "суммарно до 12 МиБ в одном сообщении — уберите часть из лотка";
+    return;
+  }
   input.value = "";
-  ask(text);
+  clearTray();
+  ask(text, attachments);
 }
 
 // updateSendButton paints the single composer button: it sends the prompt and
@@ -3167,11 +3601,13 @@ function updateSendButton() {
     return;
   }
   const text = (el("prompt").value || "").trim();
+  // Attached files count as something to send, like the typed text does.
+  const hasContent = Boolean(text) || Boolean(el("attach-tray").children.length);
   btn.textContent = "↑";
-  btn.className = "send-btn" + (text ? " active" : "");
-  btn.title = text ? "Отправить" : "Отправить (нет текста)";
+  btn.className = "send-btn" + (hasContent ? " active" : "");
+  btn.title = hasContent ? "Отправить" : "Отправить (нет текста)";
   btn.setAttribute("aria-label", "Отправить");
-  btn.disabled = !text;
+  btn.disabled = !hasContent;
 }
 
 // initAutoApprove wires the auto-approval bolt left of the send button: it
@@ -3230,9 +3666,10 @@ function init() {
     if (state.busy) cancelRun();
     else submitPrompt();
   });
+  wireAttachments();
   el("prompt").addEventListener("input", updateSendButton);
   el("prompt").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       submitPrompt();
     }
@@ -3252,8 +3689,12 @@ function init() {
   });
   window.addEventListener("resize", hideCtxMenu);
   el("dialogs").addEventListener("scroll", hideCtxMenu);
-  el("role-save").addEventListener("click", () => { roleLibMode ? saveLibraryRole() : saveRole(); });
+  el("role-save").addEventListener("click", () => persistRoleEdit(false));
+  el("role-modal").addEventListener("input",queueRoleAutosave);
+  el("role-modal").addEventListener("change",queueRoleAutosave);
   el("role-delete").addEventListener("click", () => {
+    clearTimeout(roleAutosaveTimer);
+    roleAutosaveTimer=0;
     if (!roleLibMode) { deleteRole(); return; }
     if (roleLibEdit >= 0) {
       el("role-modal").classList.add("hidden");
@@ -3279,6 +3720,7 @@ function init() {
   el("tab-providers").addEventListener("click", () => { settingsTab = "form"; syncTabs(); });
   el("tab-network").addEventListener("click", () => { settingsTab = "network"; syncTabs(); });
   el("tab-roles").addEventListener("click", () => { settingsTab = "roles"; syncTabs(); });
+  el("tab-economy").addEventListener("click", () => { settingsTab = "economy"; syncTabs(); });
   el("tab-notify").addEventListener("click", () => { settingsTab = "notify"; syncTabs(); });
   el("tab-appearance").addEventListener("click", () => { settingsTab = "appearance"; syncTabs(); });
   el("tab-json").addEventListener("click", () => { settingsTab = "json"; syncTabs(); });
@@ -3303,6 +3745,9 @@ function init() {
   });
   el("settings-save").addEventListener("click", () => saveSettings(false));
   el("settings-save-apply").addEventListener("click", () => saveSettings(true));
+  el("provider-edit-body").addEventListener("input",()=>settingsAutosave("form"));
+  el("provider-edit-body").addEventListener("change",()=>settingsAutosave("form"));
+  el("settings-text").addEventListener("input",()=>settingsAutosave("json"));
   el("settings-close").addEventListener("click", closeSettings);
   el("modal-yes").addEventListener("click", () => answerConfirmation(true));
   el("question-send").addEventListener("click", () => answerQuestion());

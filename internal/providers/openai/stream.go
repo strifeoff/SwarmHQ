@@ -16,6 +16,15 @@ import (
 	"agentum/internal/core"
 )
 
+// HTTPError preserves the provider status for consumers that should not
+// automatically retry rejected requests. Never persist its body in a job.
+type HTTPError struct {
+	Status  int
+	message string
+}
+
+func (e *HTTPError) Error() string { return e.message }
+
 // ChatStream requests a streamed chat completion and reports every fragment
 // through onEvent until the stream ends. Servers that ignore "stream" and answer
 // with a single JSON body are supported too. A stream that breaks before it
@@ -53,24 +62,37 @@ func (c *Client) Generate(ctx context.Context, model string, messages []core.Mes
 		Stream          bool            `json:"stream"`
 		ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 	}{sampling, model, messages, tools, true, core.Reasoning(ctx)}
+	ctx, onEvent, stop := core.GuardProvider(ctx, onEvent)
+	defer stop()
 	resp, err := c.do(ctx, http.MethodPost, "/chat/completions", input, c.stream)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("openai: %s /chat/completions: %s%s", http.MethodPost, resp.Status, errorDetail(resp.Body))
+		detail := errorDetail(resp.Body)
+		if input.ReasoningEffort == "none" && (resp.StatusCode == 400 || resp.StatusCode == 422) {
+			msg := strings.ToLower(detail)
+			if strings.Contains(msg, "reasoning") || strings.Contains(msg, "thinking") {
+				return core.ErrThinkingRejected
+			}
+		}
+		return &HTTPError{resp.StatusCode, fmt.Sprintf("openai: %s /chat/completions: %s%s", http.MethodPost, resp.Status, detail)}
 	}
 	if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
-		return completeOnce(resp, onEvent, onUsage)
+		return completeOnce(ctx, resp, onEvent, onUsage)
 	}
-	return readEvents(resp.Body, onEvent, onUsage)
+	return readStream(ctx, resp.Body, onEvent, onUsage)
 }
 
 // readEvents parses a Server-Sent Event stream: comment lines and unknown
 // fields are skipped, multi-line data is joined, and "[DONE]" ends the stream.
 func readEvents(body io.Reader, onEvent func(core.StreamEvent) error, onUsage func(Usage)) error {
+	return readStream(nil, body, onEvent, onUsage)
+}
+func readStream(ctx context.Context, body io.Reader, onEvent func(core.StreamEvent) error, onUsage func(Usage)) error {
 	st := &streamState{onEvent: onEvent, onUsage: onUsage}
+	st.ctx = ctx
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 1<<16), maxStreamLine)
 	var data []byte
@@ -110,6 +132,7 @@ func readEvents(body io.Reader, onEvent func(core.StreamEvent) error, onUsage fu
 
 // streamState folds chunks into events and records how the stream ended.
 type streamState struct {
+	ctx       context.Context
 	onEvent   func(core.StreamEvent) error
 	onUsage   func(Usage)
 	fragments int
@@ -122,6 +145,8 @@ type chunk struct {
 	Choices []struct {
 		Delta struct {
 			Content   *string `json:"content"`
+			Reasoning string  `json:"reasoning"`
+			Thinking  string  `json:"reasoning_content"`
 			ToolCalls []struct {
 				// Index is absent on servers that do not number their calls.
 				Index    *int   `json:"index"`
@@ -169,6 +194,13 @@ func (st *streamState) add(c chunk) error {
 		st.onUsage(Usage{PromptTokens: c.Usage.PromptTokens, CompletionTokens: c.Usage.CompletionTokens})
 	}
 	for _, choice := range c.Choices {
+		if choice.Delta.Reasoning != "" || choice.Delta.Thinking != "" {
+			part := choice.Delta.Thinking
+			if part == "" {
+				part = choice.Delta.Reasoning
+			}
+			core.StreamReasoning(st.ctx, part)
+		}
 		if choice.Delta.Content != nil {
 			event := core.StreamEvent{Kind: core.EventText, Text: *choice.Delta.Content}
 			if err := st.event(event); err != nil {
@@ -210,7 +242,7 @@ func (st *streamState) event(ev core.StreamEvent) error {
 
 // completeOnce reports a completion that arrived as one JSON body, which is how
 // servers that ignore "stream" answer.
-func completeOnce(resp *http.Response, onEvent func(core.StreamEvent) error, onUsage func(Usage)) error {
+func completeOnce(ctx context.Context, resp *http.Response, onEvent func(core.StreamEvent) error, onUsage func(Usage)) error {
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return err
@@ -221,6 +253,8 @@ func completeOnce(resp *http.Response, onEvent func(core.StreamEvent) error, onU
 	var result struct {
 		Choices []struct {
 			Message struct {
+				Thinking  string          `json:"reasoning_content"`
+				Reasoning string          `json:"reasoning"`
 				Content   *string         `json:"content"`
 				ToolCalls []core.ToolCall `json:"tool_calls"`
 			} `json:"message"`
@@ -237,6 +271,11 @@ func completeOnce(resp *http.Response, onEvent func(core.StreamEvent) error, onU
 		onUsage(Usage{PromptTokens: result.Usage.PromptTokens, CompletionTokens: result.Usage.CompletionTokens})
 	}
 	message := result.Choices[0].Message
+	if message.Thinking != "" {
+		core.StreamReasoning(ctx, message.Thinking)
+	} else {
+		core.StreamReasoning(ctx, message.Reasoning)
+	}
 	if message.Content != nil {
 		if err := onEvent(core.StreamEvent{Kind: core.EventText, Text: *message.Content}); err != nil {
 			return err

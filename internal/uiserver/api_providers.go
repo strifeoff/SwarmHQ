@@ -91,6 +91,7 @@ type providerForm struct {
 // settingsDoc is the JSON shape of the settings file, used to encode the
 // saved form state.
 type settingsDoc struct {
+	MCP       json.RawMessage           `json:"mcpServers,omitempty"`
 	Model     string                    `json:"model"`
 	Providers []resolver.ProviderConfig `json:"providers"`
 }
@@ -124,7 +125,17 @@ func (s *Server) handleSaveProviders(w http.ResponseWriter, r *http.Request) {
 	if req.Model != nil {
 		model = strings.TrimSpace(*req.Model)
 	}
+	var old struct {
+		MCP json.RawMessage `json:"mcpServers"`
+	}
+	if prev, readErr := os.ReadFile(s.settings); readErr == nil {
+		if json.Unmarshal(prev, &old) != nil {
+			writeError(w, 400, "Проверьте JSON настроек перед сохранением")
+			return
+		}
+	}
 	data, err := json.MarshalIndent(settingsDoc{
+		MCP:       old.MCP,
 		Model:     model,
 		Providers: configs,
 	}, "", "  ")

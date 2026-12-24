@@ -14,8 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"agentum/internal/mesh"
+	"github.com/gofrs/flock"
 	_ "github.com/lib/pq"
 )
 
@@ -92,8 +94,11 @@ func (s *Store) Change(p Principal, revoke bool) (string, error) {
 		}
 		return token, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lockKeys(context.Background(), true)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	m, err := s.keys()
 	if err != nil {
 		return "", err
@@ -103,7 +108,31 @@ func (s *Store) Change(p Principal, revoke bool) (string, error) {
 	} else {
 		m[p.key()] = hash(token)
 	}
-	return token, s.write("keys.json", m)
+	if err := s.write("keys.json", m); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// Keep the lock on a stable sibling. The keys file itself is replaced by
+// rename and must have no open readers on Windows, including in the CLI.
+func (s *Store) lockKeys(ctx context.Context, write bool) (func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	lock := flock.New(filepath.Join(s.dir, ".keys.lock"))
+	try := lock.TryRLockContext
+	if write {
+		try = lock.TryLockContext
+	}
+	ok, err := try(ctx, 5*time.Millisecond)
+	if err != nil || !ok {
+		lock.Close()
+		if err == nil {
+			err = errors.New("key store busy")
+		}
+		return nil, err
+	}
+	return func() { _ = lock.Close() }, nil
 }
 func (s *Store) write(name string, v any) error {
 	data, err := json.Marshal(v)
@@ -133,7 +162,12 @@ func (s *Store) lookup(ctx context.Context, digest string) (Principal, bool) {
 			return Principal{}, false
 		}
 	} else {
+		unlock, err := s.lockKeys(ctx, false)
+		if err != nil {
+			return Principal{}, false
+		}
 		m, err := s.keys()
+		unlock()
 		if err != nil {
 			return Principal{}, false
 		}

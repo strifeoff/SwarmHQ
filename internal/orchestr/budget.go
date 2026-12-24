@@ -84,12 +84,26 @@ func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Mes
 	}
 	prompt := core.MessagesTokens(messages)
 	var reply strings.Builder
+	buf := new(core.ThinkingBuffer)
+	ctx = core.WithThinkingBuffer(ctx, buf)
 	s.mu.Lock()
+	s.thinking = buf
 	initial := s.counters.ContextUsed
 	track := s.limits != nil
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.thinking == buf {
+			s.thinkingIgnored = buf.Snapshot().Ignored
+			s.thinking = nil
+		}
+	}()
 	var exact *openai.Usage
+	ctx, stop := core.WatchStream(ctx, s.Limits(), nil)
+	defer stop()
 	forward := func(ev core.StreamEvent) error {
+		core.StreamFragment(ctx, ev)
 		if strings.HasPrefix(target, mesh.Prefix) && ev.Kind == core.EventToolCall && ev.Name != "" {
 			allowed := false
 			for _, spec := range tools {
@@ -111,6 +125,9 @@ func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Mes
 		return onEvent(ev)
 	}
 	err = s.proj.provider.ChatStreamUsage(ctx, target, messages, tools, forward, func(u openai.Usage) { exact = &u })
+	if ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
 	used, completion := prompt, core.EstimateTokens(reply.String())
 	if exact != nil {
 		used, completion = exact.PromptTokens, exact.CompletionTokens

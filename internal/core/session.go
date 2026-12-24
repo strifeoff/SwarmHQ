@@ -193,7 +193,16 @@ func (s *Session) Send(ctx context.Context, prompt string) (string, error) {
 // while they arrive; if a request fails, nothing of this run enters the
 // history, exactly as with Send.
 func (s *Session) Run(ctx context.Context, prompt string) (string, error) {
-	history := append(s.History(), Message{Role: "user", Content: prompt})
+	return s.RunImages(ctx, prompt, nil)
+}
+
+// RunImages sends one question that may carry image attachments and completes
+// the agent loop. The images ride the user message as data URLs; Message.
+// MarshalJSON sends them to the model as image_url content parts, and a
+// message without them keeps the usual text shape. Everything after the first
+// user turn — the tool loop, the history, the observers — is Run itself.
+func (s *Session) RunImages(ctx context.Context, prompt string, images []string) (string, error) {
+	history := append(s.History(), Message{Role: "user", Content: prompt, Images: images})
 	guard := loopGuard{limits: s.roleLimits}
 	for step := 1; ; step++ {
 		if err := ctx.Err(); err != nil {

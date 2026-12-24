@@ -32,6 +32,8 @@ func (c *Client) ChatStreamUsage(ctx context.Context, model string, messages []c
 			Effort string `json:"effort"`
 		}{Effort: effort}
 	}
+	ctx, onEvent, stop := core.GuardProvider(ctx, onEvent)
+	defer stop()
 	resp, err := c.do(ctx, http.MethodPost, "/responses", body, "text/event-stream", c.stream)
 	if err != nil {
 		return err
@@ -50,7 +52,7 @@ func (c *Client) ChatStreamUsage(ctx context.Context, model string, messages []c
 	if err == nil && peek[0] == '{' {
 		return completeOnce(buffered, onEvent, onUsage)
 	}
-	return readEvents(buffered, onEvent, onUsage)
+	return readStream(ctx, buffered, onEvent, onUsage)
 }
 
 // errorText pulls the human sentence out of a failure body: the backend
@@ -79,7 +81,11 @@ func errorText(b []byte) string {
 // completion that carries the usage. Unknown event types are skipped, and a
 // stream that ends before its completion is an error, like a half answer.
 func readEvents(body io.Reader, onEvent func(core.StreamEvent) error, onUsage func(openai.Usage)) error {
+	return readStream(nil, body, onEvent, onUsage)
+}
+func readStream(ctx context.Context, body io.Reader, onEvent func(core.StreamEvent) error, onUsage func(openai.Usage)) error {
 	st := &streamState{onEvent: onEvent, onUsage: onUsage, items: map[string]int{}}
+	st.ctx = ctx
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 1<<16), maxStreamLine)
 	var data []byte
@@ -119,6 +125,7 @@ func readEvents(body io.Reader, onEvent func(core.StreamEvent) error, onUsage fu
 
 // streamState folds the response events and records how the stream ended.
 type streamState struct {
+	ctx       context.Context
 	onEvent   func(core.StreamEvent) error
 	onUsage   func(openai.Usage)
 	items     map[string]int
@@ -176,6 +183,11 @@ func (st *streamState) payload(data []byte) error {
 		return nil
 	}
 	switch ev.Type {
+	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
+		if ev.Delta != "" {
+			core.StreamActivity(st.ctx, "thinking", len(ev.Delta))
+		}
+		return nil
 	case "response.output_text.delta":
 		st.fragments++
 		return st.onEvent(core.StreamEvent{Kind: core.EventText, Text: ev.Delta})

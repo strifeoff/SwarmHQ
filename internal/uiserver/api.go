@@ -14,6 +14,7 @@ import (
 
 // infoResponse describes the run behind the interface.
 type infoResponse struct {
+	Foundation    bool   `json:"foundation"`
 	Endpoint      string `json:"endpoint"`
 	Workspace     string `json:"workspace"`
 	Project       string `json:"project"`
@@ -29,6 +30,7 @@ type infoResponse struct {
 // whether commands are confirmed in the browser, and the build stamp.
 func (s *Server) handleInfo(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, infoResponse{
+		Foundation:    s.foundation != nil,
 		Endpoint:      s.endpoint,
 		Workspace:     s.workspace,
 		Project:       s.runName,
@@ -143,13 +145,18 @@ func (s *Server) handleUsage(w http.ResponseWriter, _ *http.Request) {
 
 // staticFiles gives the content type of the files the front end is made of.
 var staticFiles = map[string]string{
-	"index.html": "text/html; charset=utf-8",
-	"limits.js":  "text/javascript; charset=utf-8",
-	"network.js": "text/javascript; charset=utf-8",
-	"repo.js":    "text/javascript; charset=utf-8",
-	"repo.css":   "text/css; charset=utf-8",
-	"app.js":     "text/javascript; charset=utf-8",
-	"style.css":  "text/css; charset=utf-8",
+	"automation.js":    "text/javascript; charset=utf-8",
+	"chat-workflow.js": "text/javascript; charset=utf-8",
+	"automation.css":   "text/css; charset=utf-8",
+	"board.js":         "text/javascript; charset=utf-8",
+	"board.css":        "text/css; charset=utf-8",
+	"index.html":       "text/html; charset=utf-8",
+	"limits.js":        "text/javascript; charset=utf-8",
+	"network.js":       "text/javascript; charset=utf-8",
+	"repo.js":          "text/javascript; charset=utf-8",
+	"repo.css":         "text/css; charset=utf-8",
+	"app.js":           "text/javascript; charset=utf-8",
+	"style.css":        "text/css; charset=utf-8",
 }
 
 // handleStatic serves the embedded front end. Only known files of the embedded

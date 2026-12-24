@@ -92,8 +92,7 @@ func New(cfg Config) (*Client, error) {
 		// response head is bounded here.
 		streamClient = &http.Client{
 			Transport: &http.Transport{
-				ResponseHeaderTimeout: 120 * time.Second,
-				IdleConnTimeout:       30 * time.Second,
+				IdleConnTimeout: 30 * time.Second,
 			},
 			CheckRedirect: stop,
 		}

@@ -210,7 +210,7 @@ func (p *Project) delegate(ctx context.Context, role, prompt, node, model string
 	if err := p.checkTarget(role, target, child); err != nil {
 		return nil, err
 	}
-	return p.spawn(ctx, role, prompt, sourceModel, target, child, cfg)
+	return p.spawn(ctx, role, prompt, sourceModel, target, child, cfg, nil)
 }
 func (p *Project) checkTarget(role, ref string, child *policy.DataPolicy) error {
 	info, err := p.provider.ProviderFor(ref)
@@ -253,7 +253,7 @@ func (s *Slot) toolsFor(target string, tools []core.ToolSpec) []core.ToolSpec {
 				continue
 			}
 		default:
-			if remote && !cfg.RoleTools && slices.Contains(s.spec.Tools, tool.Function.Name) {
+			if remote && !cfg.RoleTools && (slices.Contains(s.spec.Tools, tool.Function.Name) || strings.HasPrefix(tool.Function.Name, "mcp_")) {
 				continue
 			}
 		}

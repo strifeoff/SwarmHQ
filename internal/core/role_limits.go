@@ -11,6 +11,11 @@ import (
 // RoleLimits is stored with a chat role. The context applies to a single
 // generation, while task and session budgets count repeated inputs too.
 type RoleLimits struct {
+	CheckMinutes  int  `json:"checkMinutes"`
+	FirstTokenSec int  `json:"firstTokenSec"`
+	IdleSec       int  `json:"idleSec"`
+	MaxRunSec     int  `json:"maxRunSec"`
+	Retries       int  `json:"retries"`
 	AutoContext   bool `json:"autoContext"`
 	ContextSize   int  `json:"contextSize"`
 	Threshold     int  `json:"threshold"`
@@ -26,7 +31,8 @@ type RoleLimits struct {
 
 func DefaultRoleLimits() RoleLimits {
 	return RoleLimits{AutoContext: true, ContextSize: 500000, Threshold: 80, Compress: true, KeepFacts: true,
-		Unlimited: true, DetectRepeats: true, StopStalled: true, MaxErrors: 3}
+		Unlimited: true, DetectRepeats: true, StopStalled: true, MaxErrors: 3,
+		FirstTokenSec: 300, IdleSec: 180, Retries: 3, CheckMinutes: 5}
 }
 
 func (l *RoleLimits) UnmarshalJSON(b []byte) error {
@@ -41,6 +47,10 @@ func (l *RoleLimits) UnmarshalJSON(b []byte) error {
 
 func (l RoleLimits) Validate() error {
 	switch {
+	case l.CheckMinutes < 0 || l.CheckMinutes > 120:
+		return errors.New("интервал проверки от 0 до 120 минут")
+	case l.FirstTokenSec < 0 || l.FirstTokenSec > 86400 || l.IdleSec < 0 || l.IdleSec > 86400 || l.MaxRunSec < 0 || l.MaxRunSec > 604800 || l.Retries < 0 || l.Retries > 10:
+		return errors.New("проверьте время ожидания модели и число повторов")
 	case l.ContextSize < 1024 || l.ContextSize > 10000000:
 		return errors.New("контекст должен быть от 1 024 до 10 000 000 токенов")
 	case l.Threshold < 10 || l.Threshold > 100:

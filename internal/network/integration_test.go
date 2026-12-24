@@ -130,6 +130,7 @@ func TestTwoNodesAndForeman(t *testing.T) {
 	for id, model := range map[string]string{"pc1": "lead", "pc2": "worker"} {
 		n := newManager(t, local.URL)
 		c.NodeKey = key("lab", "node", id)
+		c.ShareMetrics = id == "pc2"
 		c.Shares = []mesh.Model{{ID: "Strata/" + model, Tools: true}}
 		if err = n.Test(ctx, c); err != nil {
 			t.Fatal(err)
@@ -165,6 +166,18 @@ func TestTwoNodesAndForeman(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	nodes, err := m.Nodes(ctx)
+	if err != nil || len(nodes) != 2 {
+		t.Fatal("expected two registered workers", err)
+	}
+	for _, worker := range nodes {
+		if worker.Protocol != 1 || (worker.Resources != nil) != (worker.ID == "pc2") {
+			t.Fatalf("unexpected metrics sharing for %s", worker.ID)
+		}
+		if worker.Resources != nil && (worker.Resources.CPU == 0 || !worker.Resources.Valid()) {
+			t.Fatal("invalid advertised resources")
+		}
 	}
 	view, _ := json.Marshal(m.View(ctx))
 	if strings.Contains(string(view), c.ClientKey) {

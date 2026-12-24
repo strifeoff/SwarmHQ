@@ -154,8 +154,16 @@ func (m *Manager) run(ctx context.Context, c Config) {
 			w.mu.Unlock()
 			refresh = time.Now()
 		}
+		var metrics *mesh.Resources
+		if c.ShareMetrics || c.hasLimits() {
+			metrics = ReadResources(ctx)
+		}
 		w.mu.Lock()
-		w.self.Paused = c.Paused || c.LocalFirst && m.local.Load() > 0
+		w.self.Protocol = 1
+		if c.ShareMetrics {
+			w.self.Resources = metrics
+		}
+		w.self.Paused = c.Paused || c.LocalFirst && m.local.Load() > 0 || !c.permits(metrics)
 		h := mesh.Hello{Session: w.session, Node: w.self}
 		for id := range w.running {
 			h.Running = append(h.Running, id)
@@ -226,7 +234,7 @@ func (w *worker) poll(ctx context.Context) {
 			pause(ctx, 200*time.Millisecond)
 			continue
 		}
-		task, cancel := context.WithTimeout(ctx, mesh.Lifetime)
+		task, cancel := core.WatchStream(ctx, mesh.StreamLimits(), nil)
 		w.recent[job.ID] = time.Now()
 		w.running[job.ID] = cancel
 		w.mu.Unlock()
@@ -265,6 +273,9 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 		return 0, 0, errors.New(msg)
 	}
 	var share *mesh.Model
+	if w.cfg.LocalFirst && w.manager.local.Load() != 0 || w.cfg.hasLimits() && !w.cfg.permits(ReadResources(ctx)) {
+		return fail("worker resource limit")
+	}
 	for i := range w.cfg.Shares {
 		if w.cfg.Shares[i].ID == req.Model {
 			share = &w.cfg.Shares[i]
@@ -310,6 +321,7 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 	go func() {
 		defer close(events)
 		finished <- client.Generate(core.WithReasoning(ctx, req.Reasoning), strings.TrimPrefix(req.Model, p.Name+"/"), msgs, req.Tools, req.Sampling, func(e core.StreamEvent) error {
+			core.StreamFragment(ctx, e)
 			select {
 			case events <- e:
 				return nil

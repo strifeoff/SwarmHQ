@@ -49,13 +49,20 @@ func (r fakeResolver) ChatStreamUsage(ctx context.Context, ref string, messages 
 }
 
 // fakeProvider scripts streamed replies. The gate, when set, holds every request
-// until it is released, so a test can keep one question in flight.
+// until it is released, so a test can keep one question in flight. The recorded
+// requests let a test read the messages the provider saw, images included.
 type fakeProvider struct {
 	replies [][]core.StreamEvent
 	gate    chan struct{}
 
-	mu    sync.Mutex
-	calls int
+	mu       sync.Mutex
+	calls    int
+	requests []recordedRequest
+}
+
+// recordedRequest is one set of messages the fake provider served.
+type recordedRequest struct {
+	Messages []core.Message
 }
 
 func (p *fakeProvider) Models(context.Context) ([]string, error) { return []string{"demo"}, nil }
@@ -84,6 +91,7 @@ func (p *fakeProvider) serve(ctx context.Context, messages []core.Message, onEve
 	p.mu.Lock()
 	index := p.calls
 	p.calls++
+	p.requests = append(p.requests, recordedRequest{Messages: append([]core.Message(nil), messages...)})
 	p.mu.Unlock()
 	if p.gate != nil {
 		select {

@@ -30,16 +30,21 @@ import (
 var DefaultGateway string
 
 type Config struct {
-	Mode       string           `json:"mode"`
-	URL        string           `json:"url"`
-	ClientKey  string           `json:"clientKey,omitempty"`
-	NodeKey    string           `json:"nodeKey,omitempty"`
-	Device     string           `json:"device"`
-	Limit      int              `json:"limit"`
-	LocalFirst bool             `json:"localFirst"`
-	Paused     bool             `json:"paused"`
-	Shares     []mesh.Model     `json:"shares"`
-	Routing    orchestr.Routing `json:"routing"`
+	ShareMetrics bool             `json:"shareMetrics,omitempty"`
+	KeepRAM      int              `json:"keepRam,omitempty"`
+	KeepVRAM     int              `json:"keepVram,omitempty"`
+	MaxCPU       int              `json:"maxCpu,omitempty"`
+	MaxTemp      int              `json:"maxTemp,omitempty"`
+	Mode         string           `json:"mode"`
+	URL          string           `json:"url"`
+	ClientKey    string           `json:"clientKey,omitempty"`
+	NodeKey      string           `json:"nodeKey,omitempty"`
+	Device       string           `json:"device"`
+	Limit        int              `json:"limit"`
+	LocalFirst   bool             `json:"localFirst"`
+	Paused       bool             `json:"paused"`
+	Shares       []mesh.Model     `json:"shares"`
+	Routing      orchestr.Routing `json:"routing"`
 }
 
 func (c Config) Client() bool  { return c.Mode == "client" || c.Mode == "mixed" }
@@ -178,6 +183,9 @@ func (m *Manager) Discover(ctx context.Context) ([]mesh.Model, []string) {
 }
 
 func (m *Manager) validate(s *saved, bind bool) error {
+	if s.KeepRAM < 0 || s.KeepRAM > 1<<24 || s.KeepVRAM < 0 || s.KeepVRAM > 1<<22 || s.MaxCPU < 0 || s.MaxCPU > 100 || s.MaxTemp < 0 || s.MaxTemp > 110 {
+		return errors.New("недопустимые ограничения узла")
+	}
 	if s.Mode == "local" {
 		return nil
 	}

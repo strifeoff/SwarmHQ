@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	"agentum/internal/agentlog"
+	"agentum/internal/core"
 	"agentum/internal/policy"
 )
 
@@ -32,6 +34,9 @@ type Task struct {
 	ID         string
 	Role       string
 	Prompt     string
+	// Images carries the data URLs of the files attached to the question,
+	// empty for every task without an attachment.
+	Images []string
 	// Source tells where the task came from: "cli" for the user, "model" for
 	// a delegation by the orchestrator.
 	Source string
@@ -123,9 +128,24 @@ func (t *Task) settle(state, result string, err error) {
 // "cli" for the user, "model" for a delegation by the orchestrator. The task
 // runs on the slot goroutine; wait for task.Done to learn its outcome.
 func (p *Project) Spawn(role, prompt, source string) (*Task, error) {
-	return p.spawn(p.ctx, role, prompt, source, "", nil, Routing{})
+	return p.spawn(p.ctx, role, prompt, source, "", nil, Routing{}, nil)
 }
-func (p *Project) spawn(parent context.Context, role, prompt, source, target string, child *policy.DataPolicy, cfg Routing) (*Task, error) {
+
+// SpawnWithImages starts a task whose question carries image attachments:
+// the data URLs travel with the task and reach the model as content parts of
+// the user message. It is the chat path; Spawn stays the plain-text one.
+func (p *Project) SpawnWithImages(role, prompt, source string, images []string) (*Task, error) {
+	return p.spawn(p.ctx, role, prompt, source, "", nil, Routing{}, images)
+}
+
+type chatMCPKey struct{}
+
+// SpawnWithMCP scopes the selected tools to one turn and its delegated tasks.
+func (p *Project) SpawnWithMCP(role, prompt, source string, images []string, tools *core.ToolRegistry) (*Task, error) {
+	return p.spawn(context.WithValue(p.ctx, chatMCPKey{}, tools), role, prompt, source, "", nil, Routing{}, images)
+}
+
+func (p *Project) spawn(parent context.Context, role, prompt, source, target string, child *policy.DataPolicy, cfg Routing, images []string) (*Task, error) {
 	slot, ok := p.Slot(role)
 	if !ok {
 		return nil, fmt.Errorf("orchestr: unknown slot role %q", role)
@@ -133,7 +153,7 @@ func (p *Project) spawn(parent context.Context, role, prompt, source, target str
 	if err := p.ctx.Err(); err != nil {
 		return nil, fmt.Errorf("orchestr: project is shut down: %w", err)
 	}
-	if strings.TrimSpace(prompt) == "" {
+	if strings.TrimSpace(prompt) == "" && len(images) == 0 {
 		return nil, fmt.Errorf("orchestr: empty prompt for slot %q", role)
 	}
 	p.mu.Lock()
@@ -159,12 +179,17 @@ func (p *Project) spawn(parent context.Context, role, prompt, source, target str
 		ID:     fmt.Sprintf("t%d", p.seq),
 		Role:   role,
 		Prompt: prompt,
+		Images: slices.Clone(images),
 		Source: source,
 		state:  StateRunning,
 		done:   make(chan struct{}),
 		proj:   p,
 	}
-	task.ctx, task.cancel = context.WithCancel(p.ctx)
+	base := p.ctx
+	if tools, ok := parent.Value(chatMCPKey{}).(*core.ToolRegistry); ok && p.policy.AllowsInternetTool() && (child == nil || child.AllowInternetTools) {
+		base = context.WithValue(base, chatMCPKey{}, tools)
+	}
+	task.ctx, task.cancel = context.WithCancel(base)
 	if cfg.Enabled {
 		stop := context.AfterFunc(parent, task.cancel)
 		task.stopParent = stop
