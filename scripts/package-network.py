@@ -1,4 +1,4 @@
-"""Build clean portable archives from scripts/build-network.ps1 output.
+"""Build clean portable archives for desktop and network releases.
 
 Never copy a workspace or a live installation into a distributable.
 """
@@ -73,13 +73,15 @@ def archive(path, files):
     return hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name
 
 
-def desktop_resources():
-    return {
+def desktop_resources(*, guides=True):
+    files = {
         "settings.json": (json_bytes(SETTINGS), 0o600),
         "roles.json": (json_bytes(ROLES), 0o600),
-        "README.md": (text(ROOT / "docs" / "network.md"), 0o644),
-        "GitHub.md": (text(ROOT / "docs" / "github.md"), 0o644),
     }
+    if guides:
+        files["README.md"] = (text(ROOT / "docs" / "network.md"), 0o644)
+        files["GitHub.md"] = (text(ROOT / "docs" / "github.md"), 0o644)
+    return files
 
 
 def mac_bundle(mac):
@@ -145,21 +147,49 @@ def build_mac():
     print(f"Built {dest}")
 
 
-def desktop():
-    win = (BIN / "Agentum.exe").read_bytes()
-    mac = (BIN / "Agentum-macos-arm64").read_bytes()
+def windows_bundle(win, *, guides=False):
     pe = struct.unpack_from("<I", win, 60)[0]
     if win[:2] != b"MZ" or win[pe:pe+6] != b"PE\0\0\x64\x86":
         raise ValueError("Expected Windows AMD64 executable")
-    windows = {
-        **desktop_resources(),
-        "Agentum.exe": (win, 0o755),
-        "Start.cmd": (b'@echo off\r\ncd /d "%~dp0"\r\n"Agentum.exe" -workspace .\r\n', 0o755),
-    }
+    launcher = (b'@echo off\r\nsetlocal\r\ncd /d "%~dp0" || exit /b 1\r\n'
+                b'start "" "%~dp0Agentum.exe" -config settings.json -workspace .\r\n')
+    files = desktop_resources(guides=guides)
+    files["Agentum.exe"] = (win, 0o755)
+    files["Start.cmd"] = (launcher, 0o755)
+    return {"Agentum/" + k: v for k, v in files.items()}
+
+
+def publish_windows():
+    """Always package the compiler output, even if the installed EXE is in use."""
+    exe = ROOT / "build/windows-amd64/Agentum.exe"
+    fresh = exe.with_suffix(".exe.new")
+    try:
+        win = fresh.read_bytes()
+        files = windows_bundle(win)
+        RELEASES.mkdir(parents=True, exist_ok=True)
+        dest = RELEASES / "Agentum-windows-amd64.zip"
+        with tempfile.TemporaryDirectory(dir=RELEASES) as tmp:
+            package = Path(tmp) / dest.name
+            archive(package, files)
+            package.replace(dest)
+        print(f"Ready to transfer: {dest}", flush=True)
+        try:
+            fresh.replace(exe)
+        except PermissionError:
+            if not exe.exists() or exe.read_bytes() != win:
+                raise SystemExit("ZIP ready. Local EXE not updated. Close Agentum and rerun Build.cmd.")
+        print(f"Built {exe}")
+    finally:
+        fresh.unlink(missing_ok=True)
+
+
+def desktop():
+    win = (BIN / "Agentum.exe").read_bytes()
+    mac = (BIN / "Agentum-macos-arm64").read_bytes()
     RELEASES.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         outputs = {
-            "Agentum-windows-amd64.zip": {"Agentum/" + k: v for k, v in windows.items()},
+            "Agentum-windows-amd64.zip": windows_bundle(win, guides=True),
             "Agentum-macos-arm64.zip": mac_bundle(mac),
         }
         for name, files in outputs.items():
@@ -203,11 +233,14 @@ def server():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--publish-windows", action="store_true", help="publish the Windows AMD64 build from Build.cmd")
     mode.add_argument("--build-mac", action="store_true", help="build and package macOS ARM64 only")
     mode.add_argument("--desktop-only", action="store_true", help="package Windows x64 and macOS ARM64 (default)")
     mode.add_argument("--include-gateway", action="store_true", help="also export Linux Docker images and VPS files")
     args = parser.parse_args()
-    if args.build_mac:
+    if args.publish_windows:
+        publish_windows()
+    elif args.build_mac:
         build_mac()
     else:
         desktop()
