@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 )
 
@@ -166,6 +167,14 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 			job.History = nil
 			job.Knowledge = nil
 			for i := range job.Tasks {
+				if job.Spec.Hybrid {
+					t := &job.Tasks[i]
+					for _, f := range t.Changes {
+						if !slices.Contains(t.Files, f.Path) {
+							t.Files = append(t.Files, f.Path)
+						}
+					}
+				}
 				job.Tasks[i].Changes = nil
 				job.Tasks[i].Result = clip(job.Tasks[i].Result, 700)
 			}

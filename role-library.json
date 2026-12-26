@@ -59,7 +59,7 @@
         "maxErrors": 3
       },
       "name": "Кодер",
-      "model": "ChatGPT/gpt-6.1-sol",
+      "model": "Network/pc2/Strata/qwen4-35b-a3b-gsq-rco-iq3_xxs-abliterated",
       "tools": [
         "web_fetch",
         "web_search",

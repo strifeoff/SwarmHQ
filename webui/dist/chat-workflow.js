@@ -94,12 +94,18 @@ window.chatWorkflow=(()=>{
     consentTeam=signature;
     el('operator-link').hidden=current!=='operator'||!supported;
     el('chat-facts-row').hidden=current!=='developer'||!supported;
+    el('chat-hybrid-row').hidden=current!=='developer'||!supported||team.length<2;
+    el('chat-hybrid').checked=currentDialog().hybrid!==false;
     el('mcp-consent-row').hidden=!Object.keys(selected()).length;
     el('chat-external-row').hidden=current==='single'||!supported;
     el('chat-mode-hint').textContent=current==='single'?'':supported?
       ((state.main||'Выберите главную роль')+(team.length>1?' · исполнителей '+(team.length-1):'')):
       'Для этого режима выберите рабочую папку';
   }
+  el('chat-hybrid').onchange=event=>{
+    currentDialog().hybrid=event.target.checked;
+    saveDialogs();
+  };
   controls.addEventListener('change',event=>{
     if(event.target.name!=='chat-mode')return;
     currentDialog().mode=mode();
@@ -280,7 +286,7 @@ window.chatWorkflow=(()=>{
     parallel_limit:'Ожидание свободного места в команде',resource_limited:'Недостаточно ресурсов узла',
     waiting:'Ожидание первого токена',writing:'Генерация',tool:'Вызов инструмента',thinking:'Обработка запроса'
   });
-  const stage=t=>({plan:'Планирование',review:'Приёмка',verify:'Запуск и тесты',repair:'Исправление',audit:'Локальный разбор',route:'Смена стратегии'})[t.Kind]||t.id;
+  const stage=t=>({plan:'Планирование',peer:'Взаимопроверка',review:'Приёмка',verify:'Запуск и тесты',repair:'Исправление',audit:'Локальный разбор',route:'Смена стратегии'})[t.Kind]||t.id;
   const liveFor=(j,t)=>j.Live?.find(v=>v.Task===t.id);
   const spent=a=>(a?.Input||0)+(a?.Output||0);
   const doneCount=t=>(t.Attempts||[]).reduce((n,a)=>n+spent(a),0);
@@ -336,9 +342,9 @@ window.chatWorkflow=(()=>{
     const info=[model,a?.Worker,stageState(j,t),a?'Этап '+duration(t,true):'',a?'Попытка '+t.Attempts.length+' · '+duration(t):'',
       tokens?(v||t.Attempts?.some(x=>x.Estimated)?'≈ ':'')+tokenCount(tokens)+' ток.':''].filter(Boolean);
     if(t.Strategy)info.push(text(t.Strategy));
-    if(a?.Reasoning)info.push('Режим попытки · '+effortLabel(a.Reasoning));
+    if(a?.Reasoning)info.push((a.AutoEffort?'Автовыбор · ':'Режим попытки · ')+effortLabel(a.Reasoning));
     const actor=j.Team[t.agent];
-    if(t.State==='running'&&a?.Reasoning&&a.Reasoning!==(actor.Reasoning||'auto')){
+    if(t.State==='running'&&a?.Reasoning&&(!a.AutoEffort||actor.Reasoning)&&a.Reasoning!==(actor.Reasoning||'auto')){
       info.push('Следующая попытка · '+effortLabel(actor.Reasoning||'auto')+'. Чтобы применить сейчас, нажмите «Пауза», затем «Продолжить».');
     }
     if(['paused','blocked'].includes(j.State)&&t.State!=='done'&&j.Spec.ChatRoles?.includes(actor.Name)){
@@ -473,6 +479,10 @@ window.chatWorkflow=(()=>{
     }
     const next=card.el.querySelector('.supervisor-next');
     if(next)next.textContent=supervisorInfo(j);
+    for(const row of card.el.querySelectorAll('.team-owner')){
+      const task=j.Tasks.find(t=>t.id===row.dataset.task);
+      row.querySelector('span').textContent=stageState(j,task);
+    }
     for(const box of card.el.querySelectorAll('.flow-node')){
       const t=j.Tasks.find(t=>t.id===box.dataset.task);
       box.querySelector('small').textContent=t.State==='running'&&liveFor(j,t)?.Generated?speedLabel(liveFor(j,t)):stageState(j,t);
@@ -722,7 +732,7 @@ window.chatWorkflow=(()=>{
     const table=node('table'),unknown=sum('Unknown')>0;
     const add=(tag,values)=>{const tr=node('tr');for(const v of values)tr.append(node(tag,'',String(v)));table.append(tr)};
     add('th',['Этап','Запросы','Ввод','Вывод','Локально','Облако','Сеть',...(unknown?['Прочее']:[]),'Прораб']);
-    const labels={plan:'План',work:'Разработка',repair:'Исправления',monitor:'Контроль',review:'Приёмка',audit:'Разбор',route:'Стратегия',format:'Формат'};
+    const labels={plan:'План',work:'Разработка',peer:'Взаимопроверка',repair:'Исправления',monitor:'Контроль',review:'Приёмка',audit:'Разбор',route:'Стратегия',format:'Формат'};
     const columns=['Calls','Input','Output','Local','Cloud','Network',...(unknown?['Unknown']:[]),'Lead'];
     for(const [kind,v] of rows)add('td',[labels[kind]||kind,...columns.map(k=>tokenCount(v[k]))]);
     add('th',['Итого',...columns.map(k=>tokenCount(sum(k)))]);
@@ -906,15 +916,50 @@ window.chatWorkflow=(()=>{
     panel.append(info,controls);
     card.el.append(panel);
   }
+  function teamBoard(card,j,previous){
+    if(!j.Spec.Hybrid)return;
+    const tasks=j.Tasks.filter(t=>t.Kind==='work'),notes=j.Messages||[];
+    if(!tasks.length)return;
+    const board=node('details','team-board');
+    board.open=previous?.open??true;
+    board.append(node('summary','','Доска команды · поручений '+tasks.length+' · сообщений '+notes.length));
+    const rows=node('div','team-owners');
+    for(const t of tasks){
+      const row=node('button','team-owner');row.type='button';
+      row.dataset.state=t.State;row.dataset.task=t.id;
+      const names=[...new Set([...(t.files||[]),...(t.Changes||[]).map(f=>f.path)])];
+      row.append(node('b','',t.id+' · '+j.Team[t.agent].Name),node('span','',stageState(j,t)),
+        node('small','',names.join(', ')||'Пути пока не выбраны'));
+      row.title=t.prompt+'\n'+names.join('\n');
+      row.onclick=()=>card.el.querySelector('.flow-node[data-task="'+CSS.escape(t.id)+'"]')?.click();
+      rows.append(row);
+    }
+    board.append(rows);
+    if(notes.length){
+      const feed=node('div','team-feed');
+      for(const m of [...notes].reverse()){
+        const label=m.From==='scheduler'?'Передача поручения':(j.Team[m.Agent]?.Name||m.From)+' · '+m.From+' → '+(m.To||'всем');
+        const item=node('div');
+        item.append(node('small','',clock(m.At)+'  '+label),node('div','',m.Text));
+        feed.append(item);
+      }
+      board.append(feed);
+    }
+    card.el.append(board);
+    const feed=board.querySelector('.team-feed');
+    if(feed)feed.scrollTop=previous?.querySelector('.team-feed')?.scrollTop||0;
+  }
   function draw(card,j){
     card.version=j.Version;
     const preserve=card.el.querySelector('.chat-run-details')?.open;
     const previous=card.el.querySelector('.flow-scroll');
+    const previousBoard=card.el.querySelector('.team-board');
     const draft=card.el.querySelector('textarea')?.value||'';
     const wrap=card.el;wrap.replaceChildren();
     wrap.append(node('strong','chat-run-state',j.State==='running'&&j.Stage==='planning'?'Ответ принят · Прораб составляет план':text(j.State)));
     if(j.Reason)wrap.append(node('div','muted',text(j.Reason)));
     usagePanel(card,j);
+    teamBoard(card,j,previousBoard);
     blenderPanel(card,j);
     developmentPanel(card,j);
     showFiles(card,j);
@@ -1035,7 +1080,8 @@ window.chatWorkflow=(()=>{
       if(remote.length&&!consent.checked)throw new Error('Для отправки вне этого ПК отметьте разрешение над полем ввода. Роли · '+remote.join(', '));
       const data=await post({Action:'start',Attachments:attachments,Targets:Object.fromEntries(team.map(n=>[n,routes.get(n).Binding])),
         Spec:{Mode:selectedMode,Goal:text,ChatRoles:team,MCP:takeTools(),UseBoard:selectedMode==='developer'&&el('chat-facts').checked,Strategy:selectedMode==='operator'?'automatic':'assisted',
-          Parallel:Math.min(4,Math.max(1,team.length-1)),External:remote.length>0,Trigger:'once'}});
+          Hybrid:selectedMode==='developer'&&team.length>1&&el('chat-hybrid').checked,
+          Parallel:Math.min(4,Math.max(1,team.length-(selectedMode==='developer'&&el('chat-hybrid').checked?0:1))),External:remote.length>0,Trigger:'once'}});
       const give={kind:'user',who:'Вы',text,attachments:attachments.map(({name,mime,size})=>({name,mime,size}))};
       const response={kind:'answer',who:modeNames[selectedMode]+' · '+team[0],text:'',job:data.id,project};
       if(dialog.messages.length===0&&text)dialog.title=text.replace(/\s+/g,' ').slice(0,40);

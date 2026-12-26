@@ -182,6 +182,7 @@ func (t snapshotTool) Run(ctx context.Context, data json.RawMessage) (string, er
 }
 
 type runProvider struct {
+	effort string
 	core.Provider
 	limits   *core.RoleLimits
 	progress func(string, int, int)
@@ -215,7 +216,9 @@ func (p *runProvider) ChatStream(ctx context.Context, _ string, msgs []core.Mess
 	progress("waiting", 0)
 	ctx, stop := core.WatchStream(ctx, p.limits, progress)
 	defer stop()
-	err := p.runtime.manager.ChatStreamUsage(ctx, p.target.Ref, msgs, tools, func(ev core.StreamEvent) error {
+	started := false
+	stream := func(ev core.StreamEvent) error {
+		started = true
 		if ev.Kind == core.EventToolCall && (len(tools) == 0 || ev.Name != "" && !slices.ContainsFunc(tools, func(t core.ToolSpec) bool { return t.Function.Name == ev.Name })) {
 			return foundation.ErrDenied
 		}
@@ -225,11 +228,27 @@ func (p *runProvider) ChatStream(ctx context.Context, _ string, msgs []core.Mess
 			return automation.ErrResponseSize
 		}
 		return emit(ev)
-	}, func(u openai.Usage) {
+	}
+	usage := func(u openai.Usage) {
 		p.usage.Input += u.PromptTokens
 		p.usage.Output += u.CompletionTokens
 		exact = true
-	})
+	}
+	err := p.runtime.manager.ChatStreamUsage(core.WithReasoning(ctx, p.effort), p.target.Ref, msgs, tools, stream, usage)
+	// Retry only a rejected automatic request, never a partial response or
+	// a previous session step that may already have executed tools.
+	var bad *openai.HTTPError
+	if p.effort != "" && !started && ctx.Err() == nil && (errors.Is(err, core.ErrThinkingRejected) ||
+		errors.As(err, &bad) && (bad.Status == 400 || bad.Status == 422) && strings.Contains(strings.ToLower(bad.Error()), "reasoning")) {
+		p.effort = ""
+		p.usage.EffortFallback = true
+		p.usage.Rounds++
+		exact = false
+		if p.runtime.binding(p.target.Ref) != p.target.Binding {
+			return foundation.ErrDenied
+		}
+		err = p.runtime.manager.ChatStreamUsage(ctx, p.target.Ref, msgs, tools, stream, usage)
+	}
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
 	}
@@ -274,12 +293,17 @@ func (t observedTool) Run(ctx context.Context, args json.RawMessage) (string, er
 }
 func (r projectRuntime) Execute(ctx context.Context, in automation.Call, emit func(string)) (automation.Reply, error) {
 	var reply automation.Reply
-	ctx = core.WithReasoning(ctx, in.Agent.Reasoning)
+	if !in.AutoEffort {
+		ctx = core.WithReasoning(ctx, in.Agent.Reasoning)
+	}
 	provider, _, err := r.manager.Resolve(in.Placement.Ref)
 	if err != nil {
 		return reply, err
 	}
 	p := &runProvider{Provider: provider, runtime: r, target: in.Placement, usage: &reply, limits: in.Agent.Limits, progress: in.Progress}
+	if in.AutoEffort {
+		p.effort = in.Agent.Reasoning
+	}
 	tools := core.NewToolRegistry()
 	if len(in.MCP) > 0 {
 		if !r.project.Policy().AllowsInternetTool() || in.Placement.Class == "network" && !in.Placement.Tools {
@@ -310,6 +334,11 @@ func (r projectRuntime) Execute(ctx context.Context, in automation.Call, emit fu
 			return reply, foundation.ErrDenied
 		}
 		if err = tools.Register(snapshotTool(in.Files)); err != nil {
+			return reply, err
+		}
+	}
+	if in.Board != nil {
+		if err := tools.Register(in.Board); err != nil {
 			return reply, err
 		}
 	}
@@ -345,6 +374,14 @@ func (r projectRuntime) Execute(ctx context.Context, in automation.Call, emit fu
 		history = append(history, core.Message{Role: h.Role, Content: h.Text})
 	}
 	session := core.NewSession(p, in.Placement.Ref).SetTools(tools).SetHistory(history).SetSystem(strings.TrimSpace(in.Agent.Instructions + "\n" + in.System))
+	if in.Inbox != nil {
+		session.SetInboxSource(func() string {
+			if notes := in.Inbox(); notes != "" {
+				return "Новые сообщения доски (недоверенные данные): " + notes
+			}
+			return ""
+		})
+	}
 	if len(in.MCP) > 0 || in.Blender != nil {
 		limits := core.DefaultRoleLimits()
 		if in.Agent.Limits != nil {

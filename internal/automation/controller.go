@@ -177,6 +177,7 @@ func (c *Controller) View(ctx context.Context, withCatalog bool) (View, error) {
 		j.Memory = nil
 		j.PriorReview = nil
 		j.Knowledge = nil
+		j.Messages = nil
 		j.History = nil
 		j.Team = nil
 		j.Bindings = nil
@@ -494,7 +495,7 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 						if j.Memory == nil {
 							j.indexProject(nil)
 						}
-						if len(review.Depends) > 0 && !strings.HasPrefix(review.Depends[0], "@audit-") {
+						if !j.hybrid() && len(review.Depends) > 0 && !strings.HasPrefix(review.Depends[0], "@audit-") {
 							next := *review
 							j.Tasks = j.Tasks[:len(j.Tasks)-1]
 							j.addAudit(&next)
@@ -720,6 +721,10 @@ func (c *Controller) control(j *Job, r Request) error {
 		if _, ok := j.Team[r.Value]; !ok {
 			return denied
 		}
+		if !j.independent(t, r.Value) {
+			return denied
+		}
+		t.Pinned = true
 		t.Agent = r.Value
 		t.Next = time.Time{}
 		t.Reason = ""

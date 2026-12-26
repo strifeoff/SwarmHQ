@@ -59,7 +59,15 @@ func TestBoardBrowser(t *testing.T) {
 			} else {
 				reply = `{"summary":"Уточнение","question":"На какой платформе?","options":["Платформа Windows","В браузере"],"tasks":[]}`
 			}
+		case strings.Contains(sys, "независимый рецензент"):
+			if !strings.Contains(prompt, "demo.go") {
+				t.Error("missing peer evidence")
+			}
+			reply = "Проверен demo.go"
 		case strings.Contains(sys, "Проведи приёмку"):
+			if !strings.Contains(prompt, "Проверен demo.go") {
+				t.Error("missing peer report")
+			}
 			reply = `{"accepted":true,"report":"Готовый результат"}`
 		case strings.Contains(sys, "Выполни указанное поручение"):
 			reply = `{"result":"Создан файл","changes":[{"path":"demo.go","content":"package demo"}]}`
@@ -78,8 +86,8 @@ func TestBoardBrowser(t *testing.T) {
 		}
 		if strings.Contains(sys, "Выполни указанное поручение") {
 			if attempts.Add(1) == 1 {
-				if input.Effort != "" {
-					t.Errorf("first request was not auto: %q", input.Effort)
+				if input.Effort != "medium" {
+					t.Errorf("wrong automatic effort: %q", input.Effort)
 				}
 				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Первая попытка\"}}]}\n\n")
 				w.(http.Flusher).Flush()
@@ -240,7 +248,8 @@ func TestBoardBrowser(t *testing.T) {
 	close(finishWork)
 	step("approve plan",
 		poll(`document.querySelector('.chat-run-state')?.textContent === 'Результат готов к приёмке'`))
-	step("finished progress", poll(`document.querySelector('.run-total').textContent.includes('100%')&&document.querySelectorAll('.flow-node[data-state=done]').length===3`))
+	step("finished progress", poll(`document.querySelector('.run-total').textContent.includes('100%')&&document.querySelectorAll('.flow-node[data-state=done]').length===4`))
+	step("hybrid board", poll(`document.querySelector('.team-owner').textContent.includes('demo.go')&&document.querySelector('.team-feed').textContent.includes('Проверен demo.go')`))
 	step("token details", poll(`document.querySelector('.eco-usage table')?.textContent.includes("Приёмка")&&document.querySelector('.eco-files')?.textContent.includes("demo.go")`))
 	step("volatile reasoning", poll(`!document.body.textContent.includes('результат сборки')&&!JSON.stringify(localStorage).includes('результат сборки')&&!JSON.stringify(localStorage).includes('Проверяю приветствие')`))
 	step("save draft without approval", chromedp.Click(css(".run-file-controls button")),
@@ -256,7 +265,7 @@ func TestBoardBrowser(t *testing.T) {
 		poll(`document.querySelector('.chat-run-state')?.textContent === 'Готово'`))
 	step("restore run", chromedp.Reload(), chromedp.WaitVisible(css(".chat-run")),
 		poll(`document.querySelector('.chat-run-state')?.textContent === 'Готово'`))
-	step("restore history and graph", poll(`document.querySelector('.chat-run-reply-sent')?.textContent.includes('Платформа Windows')&&document.querySelectorAll('.flow-node').length===3`))
+	step("restore history and graph", poll(`document.querySelector('.chat-run-reply-sent')?.textContent.includes('Платформа Windows')&&document.querySelectorAll('.flow-node').length===4&&document.querySelector('.team-feed')?.textContent.includes('Проверен demo.go')`))
 	step("MCP role", chromedp.Click(css("#roles .role-card.add")), chromedp.Click(css("#role-mcp")), chromedp.WaitVisible(css("#integration-body textarea")), chromedp.Click(css("#integration-close")))
 	step("operator link", chromedp.Click(css(`label:has(input[value=operator]) span`)), chromedp.Click(css("#operator-link")),
 		chromedp.WaitVisible(css("#integration-body .primary")), chromedp.Click(css("#integration-body .primary")),

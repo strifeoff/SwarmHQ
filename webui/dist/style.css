@@ -464,6 +464,18 @@ button.ghost { background: transparent; }
 #chat-external-row input {vertical-align:middle}
 .chat-run {border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:11px 13px;margin-top:8px}
 .chat-run-state {display:block;margin-bottom:4px;color:var(--accent)}
+#chat-hybrid-row {cursor:pointer;color:var(--accent)}
+.team-board {margin:10px 0;border:1px solid var(--line);border-radius:9px;padding:10px 12px}
+.team-board summary {cursor:pointer;font-weight:600}
+.team-owners {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:7px;margin-top:9px}
+.team-owner {display:grid;gap:4px;text-align:left;min-width:0;background:var(--panel-2)}
+.team-owner>* {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.team-owner small {color:var(--muted)}
+.team-owner[data-state=running] span,.team-feed small {color:var(--accent)}
+.team-owner[data-state=done] span {color:#41c486}
+.team-owner[data-state=failed] span {color:#ef7878}
+.team-feed {overflow:auto;max-height:180px;margin-top:8px;overflow-wrap:anywhere;user-select:text}
+.team-feed>div {border-top:1px solid var(--line);padding:6px 0}
 .run-files {margin:10px 0;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--panel-2)}
 .run-files summary {cursor:pointer;font-weight:600}
 .run-files pre {max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:inherit}

@@ -140,6 +140,9 @@ func (j Job) efficientReview(t Task, c Call, data map[string]any) Call {
 	if len(j.Clarifications) > 0 {
 		short["clarifications"] = j.Clarifications
 	}
+	if j.hybrid() {
+		short["peer_reviews"] = data["peer_reviews"]
+	}
 	if len(j.Knowledge) > 0 {
 		short["knowledge"] = excerpt(payload(j.Knowledge), 1600)
 	}

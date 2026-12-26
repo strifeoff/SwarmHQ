@@ -70,6 +70,9 @@ type Runtime interface {
 	Execute(context.Context, Call, func(string)) (Reply, error)
 }
 type Call struct {
+	AutoEffort     bool
+	Board          core.Tool
+	Inbox          func() string
 	Blender        *BlenderRun
 	Resume         bool
 	ToolDigest     func(string)
@@ -87,11 +90,12 @@ type Call struct {
 }
 type Turn struct{ Role, Text string }
 type Reply struct {
-	Diagnostic    string
-	Rounds        int
-	Text          string
-	Input, Output int
-	Estimated     bool
+	EffortFallback bool
+	Diagnostic     string
+	Rounds         int
+	Text           string
+	Input, Output  int
+	Estimated      bool
 }
 type Source struct {
 	Path, Hash, Text string
@@ -101,6 +105,7 @@ type Change struct {
 	Content string `json:"content"`
 }
 type Assignment struct {
+	Files    []string `json:"files,omitzero"`
 	ID       string   `json:"id"`
 	Agent    string   `json:"agent"`
 	Prompt   string   `json:"prompt"`
@@ -123,6 +128,7 @@ type Review struct {
 	Report   string `json:"report"`
 }
 type Attempt struct {
+	AutoEffort bool   `json:",omitempty"`
 	Rounds     int    `json:",omitempty"`
 	Class      string `json:",omitempty"`
 	Rejected   string `json:",omitempty"`
@@ -143,8 +149,10 @@ type Attempt struct {
 	Priced                           bool
 }
 type Task struct {
-	Strategy  string `json:",omitempty"`
-	RetryFrom int    `json:",omitempty"`
+	Pinned    bool     `json:",omitempty"`
+	Targets   []string `json:",omitempty"`
+	Strategy  string   `json:",omitempty"`
+	RetryFrom int      `json:",omitempty"`
 	Assignment
 	Kind, State, Reason, Result string
 	Attempts                    []Attempt
@@ -152,6 +160,7 @@ type Task struct {
 	Next                        time.Time
 }
 type Spec struct {
+	Hybrid                               bool              `json:",omitempty"`
 	MCP                                  map[string]string `json:",omitempty"`
 	Mode, Pipeline, Goal, Lead, Strategy string
 	ChatRoles                            []string `json:",omitempty"`
@@ -173,6 +182,7 @@ type Clarification struct {
 	Options  []string `json:"options,omitempty"`
 }
 type Job struct {
+	Messages                                                    []TeamMessage       `json:",omitempty"`
 	BlenderPath                                                 string              `json:",omitempty"`
 	WebBuild, PreviewURL                                        string              `json:",omitempty"` // Only populated for the local chat view.
 	Optimization                                                *Optimization       `json:",omitempty"`

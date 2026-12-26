@@ -141,9 +141,11 @@ if [ -f secrets.env ]; then
     . ./secrets.env
 fi
 
+portable_bin="portable/bin/$os-$arch/$app"
 release=build/releases/Agentum-macos-arm64.zip
 use_release=0
-if [ "$os-$arch/$app" = darwin-arm64/agentum-ui ] && [ -f "$release" ]; then
+if [ "$os-$arch/$app" = darwin-arm64/agentum-ui ] && [ -f "$release" ] &&
+    { [ ! -x "$portable_bin" ] || [ "$release" -nt "$portable_bin" ]; }; then
     use_release=1
 fi
 
@@ -164,10 +166,10 @@ if [ "$check" = 1 ]; then
         echo "режим: чат ролей — роли добавляются в интерфейсе, контур stable"
         echo "рабочая область: . (файловые инструменты ролей ограничены этим каталогом)"
     fi
-    if [ -x "portable/bin/$os-$arch/$app" ]; then
-        echo "программа: portable/bin/$os-$arch/$app"
-    elif [ "$use_release" = 1 ]; then
+    if [ "$use_release" = 1 ]; then
         echo "программа: $release"
+    elif [ -x "$portable_bin" ]; then
+        echo "программа: $portable_bin"
     elif [ -x "build/dev/$os-$arch/$app" ]; then
         echo "программа: build/dev/$os-$arch/$app"
     else
@@ -212,8 +214,8 @@ fi
 # The program is taken from the portable build, then from the dev build; when
 # nothing is built yet, the dev script builds the current platform and starts
 # it, which is the same loop the dev contour is made of.
-bin="portable/bin/$os-$arch/$app"
-if [ ! -x "$bin" ] && [ "$use_release" = 1 ]; then
+bin="$portable_bin"
+if [ "$use_release" = 1 ]; then
     # Keep the repository workspace and settings when using its existing launcher.
     bin=build/runtime/darwin-arm64/agentum-ui
     mkdir -p "${bin%/*}"

@@ -8,8 +8,11 @@ import tempfile
 import hashlib
 import io
 import json
+import os
 import plistlib
+import shutil
 import struct
+import sys
 from pathlib import Path
 import stat
 import tarfile
@@ -70,41 +73,94 @@ def archive(path, files):
     return hashlib.sha256(path.read_bytes()).hexdigest() + "  " + path.name
 
 
-def desktop():
-    win = (BIN / "Agentum.exe").read_bytes()
-    mac = (BIN / "Agentum-macos-arm64").read_bytes()
-    pe = struct.unpack_from("<I", win, 60)[0]
-    if win[:2] != b"MZ" or win[pe:pe+6] != b"PE\0\0\x64\x86":
-        raise ValueError("Expected Windows AMD64 executable")
+def desktop_resources():
+    return {
+        "settings.json": (json_bytes(SETTINGS), 0o600),
+        "roles.json": (json_bytes(ROLES), 0o600),
+        "README.md": (text(ROOT / "docs" / "network.md"), 0o644),
+        "GitHub.md": (text(ROOT / "docs" / "github.md"), 0o644),
+    }
+
+
+def mac_bundle(mac):
     if struct.unpack_from("<II", mac) != (0xfeedfacf, 0x0100000c) or struct.unpack_from("<I", mac, 12)[0] != 2:
         raise ValueError("Expected an ARM64 Mach-O executable")
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     info = plistlib.loads((ROOT / "Agentum.app/Contents/Info.plist").read_bytes())
     info.update(CFBundleVersion=version, CFBundleShortVersionString=version,
                 CFBundleExecutable="Agentum", LSMinimumSystemVersion="12.0")
-    defaults = {
-        "settings.json": (json_bytes(SETTINGS), 0o600),
-        "roles.json": (json_bytes(ROLES), 0o600),
-    }
-    guides = {
-        "README.md": (text(ROOT / "docs" / "network.md"), 0o644),
-        "GitHub.md": (text(ROOT / "docs" / "github.md"), 0o644),
-    }
-    windows = {
-        **defaults, **guides,
-        "Agentum.exe": (win, 0o755),
-        "Start.cmd": (b'@echo off\r\ncd /d "%~dp0"\r\n"Agentum.exe" -workspace .\r\n', 0o755),
-    }
-    macos = {
+    contents = {
         "Info.plist": (plistlib.dumps(info), 0o644),
         "MacOS/Agentum": (mac, 0o755),
-        **{"Resources/" + k: v for k, v in {**defaults, **guides}.items()},
+        **{"Resources/" + k: v for k, v in desktop_resources().items()},
+    }
+    return {"Agentum.app/Contents/" + k: v for k, v in contents.items()}
+
+
+def build_mac():
+    """Build only Apple Silicon. Publish after validating the temporary ZIP."""
+    env = dict(os.environ, GOOS="darwin", GOARCH="arm64", GOARM64="v8.0", CGO_ENABLED="0")
+    toolchain = ROOT / ".toolchain"
+    go = ["go"]
+    if os.name == "nt" and (toolchain / "go/bin/go.exe").is_file():
+        go = [str(toolchain / "go/bin/go.exe")]
+        env.update(GOROOT=str(toolchain / "go"), GOPATH=str(toolchain / "gopath"),
+                   GOMODCACHE=str(toolchain / "modules"), GOCACHE=str(toolchain / "cache"))
+    elif not shutil.which("go"):
+        if sys.platform != "darwin":
+            raise SystemExit("Install Go 1.25 or newer.")
+        go = ["sh", "scripts/go.sh"]
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    stamp = "local"
+    if shutil.which("git") and (ROOT / ".git").exists():
+        stamp = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                               stdout=subprocess.PIPE, text=True).stdout.strip() or stamp
+    flags = (f"-s -w -X main.version={version} -X main.commit={stamp} "
+             "-X agentum/internal/network.DefaultGateway=https://static-page.ru")
+    RELEASES.mkdir(parents=True, exist_ok=True)
+    dest = RELEASES / "Agentum-macos-arm64.zip"
+    with tempfile.TemporaryDirectory(dir=RELEASES) as tmp:
+        folder = Path(tmp)
+        binary = folder / "Agentum"
+        print(f"Building Agentum {version} for macOS Apple Silicon...", flush=True)
+        subprocess.run([*go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                        "-ldflags", flags, "-o", str(binary), "./cmd/agentum-ui"],
+                       env=env, cwd=ROOT, check=True)
+        files = mac_bundle(binary.read_bytes())
+        if sys.platform == "darwin":
+            # Sign the complete app on the Mac, including its resource manifest.
+            for name, (data, mode) in files.items():
+                path = folder / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                path.chmod(mode)
+            app = folder / "Agentum.app"
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(app)], check=True)
+            subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(app)], check=True)
+            files = {p.relative_to(folder).as_posix(): (p.read_bytes(), stat.S_IMODE(p.stat().st_mode))
+                     for p in app.rglob("*") if p.is_file()}
+        package = folder / dest.name
+        archive(package, files)
+        package.replace(dest)
+    print(f"Built {dest}")
+
+
+def desktop():
+    win = (BIN / "Agentum.exe").read_bytes()
+    mac = (BIN / "Agentum-macos-arm64").read_bytes()
+    pe = struct.unpack_from("<I", win, 60)[0]
+    if win[:2] != b"MZ" or win[pe:pe+6] != b"PE\0\0\x64\x86":
+        raise ValueError("Expected Windows AMD64 executable")
+    windows = {
+        **desktop_resources(),
+        "Agentum.exe": (win, 0o755),
+        "Start.cmd": (b'@echo off\r\ncd /d "%~dp0"\r\n"Agentum.exe" -workspace .\r\n', 0o755),
     }
     RELEASES.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         outputs = {
             "Agentum-windows-amd64.zip": {"Agentum/" + k: v for k, v in windows.items()},
-            "Agentum-macos-arm64.zip": {"Agentum.app/Contents/" + k: v for k, v in macos.items()},
+            "Agentum-macos-arm64.zip": mac_bundle(mac),
         }
         for name, files in outputs.items():
             print(archive(Path(tmp) / name, files))
@@ -147,10 +203,14 @@ def server():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--build-mac", action="store_true", help="build and package macOS ARM64 only")
     mode.add_argument("--desktop-only", action="store_true", help="package Windows x64 and macOS ARM64 (default)")
     mode.add_argument("--include-gateway", action="store_true", help="also export Linux Docker images and VPS files")
     args = parser.parse_args()
-    desktop()
+    if args.build_mac:
+        build_mac()
+    else:
+        desktop()
     if args.include_gateway:
         images()
         (DIST / "SHA256SUMS").write_bytes((server() + "\n").encode("ascii"))

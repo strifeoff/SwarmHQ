@@ -135,7 +135,7 @@ flowchart TD
 
 | Пакет | Прямые импорты |
 |---|---|
-| [build/network-dist/static-page](build/network-dist/static-page/) | — |
+| [deploy/network/static-page](deploy/network/static-page/) | — |
 | [cmd/agentum](cmd/agentum/) | `agentlog`, `buildinfo`, `caps`, `chatgptauth`, `core`, `mcp`, `orchestr`, `permissions`, `providers`, `providers/resolver`, `selfdev`, `slottools`, `state`, `tools/builtin`, `workspace` |
 | [cmd/agentum-gateway](cmd/agentum-gateway/) | `gateway`, `mesh` |
 | [cmd/agentum-ui](cmd/agentum-ui/) | `agentlog`, `appwindow`, `buildinfo`, `caps`, `chatgptauth`, `core`, `folderpick`, `keystore`, `modelstat`, `network`, `notify`, `orchestr`, `permissions`, `policy`, `projects`, `providers`, `providers/resolver`, `qwenauth`, `roles`, `rollib`, `selfdev`, `slottools`, `state`, `tools/builtin`, `tools/web`, `uiserver`, `workspace` |

@@ -115,7 +115,7 @@ def wait(fetch, expected):
 
 
 def run(root, port):
-    exe = Path("build/staging/Agentum-Chat/Agentum.exe").resolve()
+    exe = Path("build/windows-amd64/Agentum.exe").resolve()
     env = dict(os.environ, USERPROFILE=str(root), APPDATA=str(root), LOCALAPPDATA=str(root))
     env.pop("AGENTUM_TOKEN", None)
     config = {"providers": [{"name": "Strata", "models": ["demo"], "endpoint": f"http://127.0.0.1:{port}/v1"}],

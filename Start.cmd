@@ -72,13 +72,15 @@ goto select
 :arm64
 set "arch=arm64"
 :select
-set "bin=portable\bin\windows-%arch%\%app%.exe"
-if exist "%bin%" goto launch
-set "release=build\releases\Agentum-windows-amd64.zip"
-if "%arch%"=="amd64" if "%app%"=="agentum-ui" if exist "%release%" (
-    set "bin=build\runtime\Agentum\Agentum.exe"
+if "%arch%"=="amd64" if "%app%"=="agentum-ui" (
+    set "bin=build\windows-amd64\Agentum.exe"
+    if not exist "build\windows-amd64\Agentum.exe" (
+        call Build.cmd || exit /b 1
+    )
     goto launch
 )
+set "bin=portable\bin\windows-%arch%\%app%.exe"
+if exist "%bin%" goto launch
 set "bin=build\dev\windows-%arch%\%app%.exe"
 if exist "%bin%" goto launch
 rem Nothing is built yet: go run builds and starts the current code.
@@ -113,10 +115,6 @@ if "%keep%"=="0" if exist "%statedir%\ui.pid" (
     if defined UIPID (
         tasklist /FI "PID eq !UIPID!" 2>nul | find "!UIPID!" >nul && set "running=1"
     )
-)
-if "%bin%"=="build\runtime\Agentum\Agentum.exe" if "%running%"=="0" (
-    if not exist "build\runtime" mkdir "build\runtime"
-    tar.exe -xf "%release%" -C "build\runtime" Agentum/Agentum.exe || exit /b 1
 )
 if "%selfdev%"=="1" (set "runargs=-config settings.json -project selfdev.json -contour dev") else (set "runargs=-config settings.json -workspace .")
 if "%keep%"=="1" (

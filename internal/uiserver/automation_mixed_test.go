@@ -24,6 +24,14 @@ import (
 // Exercise both real transport adapters without sending project data to any
 // external service. Only the two loopback test servers can receive requests.
 func TestMixedTeamChatGPTAndStrata(t *testing.T) {
+	runMixedTeam(t, false)
+}
+
+func TestHybridTeamChatGPTAndStrata(t *testing.T) {
+	runMixedTeam(t, true)
+}
+
+func runMixedTeam(t *testing.T, hybrid bool) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -37,7 +45,11 @@ func TestMixedTeamChatGPTAndStrata(t *testing.T) {
 	var remote, local atomic.Int32
 	var workerID, cloudID atomic.Value
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Model string }
+		var in struct {
+			Model                  string
+			Effort                 string `json:"reasoning_effort"`
+			Tools, Input, Messages json.RawMessage
+		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			t.Error(err)
 			http.Error(w, "invalid input", 400)
@@ -59,6 +71,9 @@ func TestMixedTeamChatGPTAndStrata(t *testing.T) {
 					output = `{"accepted":true,"report":"Ready"}`
 				}
 			case "coder":
+				if hybrid && remote.Load() == 2 && !strings.Contains(string(in.Input), "use-main-api") {
+					t.Error("board message missing from cloud request")
+				}
 				output = `{"result":"docs","changes":[{"path":"README.md","content":"Demo"}]}`
 			default:
 				t.Error("wrong model")
@@ -66,9 +81,26 @@ func TestMixedTeamChatGPTAndStrata(t *testing.T) {
 			data, _ := json.Marshal(output)
 			fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%s}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n", data)
 		case "/v1/chat/completions":
-			local.Add(1)
+			n := local.Add(1)
 			if in.Model != "qwen" || r.Header.Get("Authorization") != "" {
 				t.Error("unexpected local request")
+			}
+			if hybrid && n == 1 {
+				if in.Effort != "medium" {
+					t.Error("expected automatic effort")
+				}
+				http.Error(w, "reasoning_effort unsupported", 400)
+				return
+			}
+			if hybrid && n == 2 {
+				if in.Effort != "" || !strings.Contains(string(in.Tools), "team_board") {
+					t.Error("missing board after fallback")
+				}
+				fmt.Fprint(w, "data: "+`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"send1","type":"function","function":{"name":"team_board","arguments":"{\"action\":\"send\",\"to\":\"cloud\",\"text\":\"use-main-api\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+				return
+			}
+			if hybrid && n == 3 && (in.Effort != "" || !strings.Contains(string(in.Messages), "Записано на доску")) {
+				t.Error("message not recorded")
 			}
 			data, _ := json.Marshal(`{"result":"code","changes":[{"path":"main.go","content":"package main"}]}`)
 			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", data)
@@ -128,6 +160,7 @@ func TestMixedTeamChatGPTAndStrata(t *testing.T) {
 	localAgent := add("Кодер 2", "Strata/qwen")
 	workerID.Store(localAgent)
 	r := automation.Request{Key: uuid.NewString(), Action: "start", Spec: automation.Spec{Goal: "Demo", Mode: "developer", Pipeline: "initial", Team: []string{lead, cloud, localAgent}, Lead: lead, Parallel: 2, Strategy: "assisted"}}
+	r.Spec.Hybrid = hybrid
 	if _, err = c.Command(ctx, r); !errors.Is(err, foundation.ErrDenied) || !strings.Contains(err.Error(), "Прораб") {
 		t.Fatal("missing recipient in refusal", err)
 	}
@@ -168,7 +201,11 @@ func TestMixedTeamChatGPTAndStrata(t *testing.T) {
 	}
 	cmd(automation.Request{Action: "approve", ID: id, Version: j.Version})
 	j = wait("waiting_release")
-	if local.Load() != 1 || remote.Load() != 3 || j.Report != "Ready" {
+	if hybrid {
+		if local.Load() != 4 || remote.Load() != 4 || len(j.Messages) != 3 || j.Report != "Ready" || j.Tasks[1].Attempts[0].Reasoning != "auto" {
+			t.Fatal("hybrid handoff", local.Load(), remote.Load(), j.Messages)
+		}
+	} else if local.Load() != 1 || remote.Load() != 3 || j.Report != "Ready" {
 		t.Fatal("incomplete handoff")
 	}
 	cmd(automation.Request{Action: "approve", ID: id, Version: j.Version})

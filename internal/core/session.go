@@ -61,9 +61,14 @@ type Session struct {
 	maxTokens  int
 	observer   func(StreamEvent) error
 
-	inboxMu sync.Mutex
-	inbox   []string
+	inboxMu   sync.Mutex
+	inbox     []string
+	pollInbox func() string
 }
+
+// SetInboxSource polls a job-scoped mailbox at turn boundaries. Configure it
+// before Run. Incoming notes remain in history like ordinary Inject messages.
+func (s *Session) SetInboxSource(poll func() string) { s.pollInbox = poll }
 
 // NewSession starts an empty conversation. The agent loop is limited to
 // DefaultMaxSteps model calls per Run.
@@ -212,6 +217,11 @@ func (s *Session) RunImages(ctx context.Context, prompt string, images []string)
 			return "", ErrStepLimit
 		}
 		var acc Accumulator
+		if s.pollInbox != nil {
+			if note := s.pollInbox(); note != "" {
+				history = append(history, Message{Role: "user", Content: note})
+			}
+		}
 		err := s.provider.ChatStream(ctx, s.model, s.request(history), s.tools.Specs(), func(ev StreamEvent) error {
 			if err := acc.Add(ev); err != nil {
 				return err

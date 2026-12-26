@@ -8,7 +8,7 @@
 
 Ядро и функции приложения разрабатываются для Windows, Linux и macOS на AMD64 и ARM64. По последнему уточнению пользователя выпускаются Windows 11 x64 (AMD64) и macOS Apple Silicon (ARM64). Сборка Gateway требует явного `-IncludeGateway` и упаковки с `--include-gateway`. Серверный компонент рассчитан на Ubuntu 24.04 x86_64 с Docker Compose. Домен `static-page.ru`, IPv4 `195.208.2.195`. Адрес подставляется при сборке в пустую конфигурацию сети, подключение включается пользователем. На ПК 1 узел `pc1` с моделью Strata, ПК 2 — клиент `pc2`. Ключи должны быть раздельными и принадлежать группе `home`.
 
-В `build/releases` хранятся два архива для Git — `Agentum-windows-amd64.zip` и `Agentum-macos-arm64.zip`. Серверный архив `Agentum-VPS-ubuntu-amd64.tar.gz` создаётся отдельно в `build/network-dist/static-page`. Шаблоны в `deploy/network/docker`, готовые образы загружаются из архива без доступа к Docker Hub. Запускать по [docs/network.md](docs/network.md). Старые архивы в родительской папке и шаблоны для systemd в этот выпуск не входят.
+В `build/releases` хранятся два архива для Git — `Agentum-windows-amd64.zip` и `Agentum-macos-arm64.zip`. Серверный архив `Agentum-VPS-ubuntu-amd64.tar.gz` создаётся отдельно в `deploy/network/static-page`. Шаблоны в `deploy/network/docker`, готовые образы загружаются из архива без доступа к Docker Hub. Запускать по [docs/network.md](docs/network.md). Старые архивы в родительской папке и шаблоны для systemd в этот выпуск не входят.
 
 ## Git и GitHub
 

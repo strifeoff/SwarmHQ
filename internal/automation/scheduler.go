@@ -150,6 +150,10 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			c.startVerification(key, j, t)
 			continue
 		}
+		c.rebalance(&j, t, cat, now)
+		if t.Kind == "peer" {
+			c.replaceReviewer(&j, t, cat)
+		}
 		a := j.Team[t.Agent]
 		p, ok := cat.find(a.Model)
 		if t.Kind == "audit" && ok && p.Class == "local" && p.Binding == j.Bindings[t.Agent] && j.LocalAudit == t.Agent && c.reuseAudit(&j, t) {
@@ -172,6 +176,8 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			reason = "permission_denied"
 		case t.allocations() > a.Limits.Timing().Retries:
 			reason = "retry_limit"
+		case j.hybrid() && t.Kind == "work" && j.roleBusy(t.Agent):
+			reason = "worker_busy"
 		default:
 			reason = c.capacity(j, a, p)
 		}
@@ -184,7 +190,8 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 				}
 				continue
 			}
-			blocking := reason == "provider_changed" || reason == "retry_limit" || reason == "agent_disabled" || reason == "permission_denied"
+			blocking := reason == "provider_changed" || reason == "retry_limit" || reason == "agent_disabled" || reason == "permission_denied" ||
+				t.Kind == "peer" && (reason == "offline" || reason == "unavailable")
 			if t.Reason == reason && !blocking {
 				continue
 			}
@@ -203,7 +210,11 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 		attempt := Attempt{ID: uuid.NewString(), Agent: t.Agent, Model: p.Ref, Worker: p.Worker, Start: time.Now().UTC(), Strategy: t.Strategy}
 		attempt.FormatOnly = t.pendingFormat()
 		attempt.Class = p.Class
-		if p.Class == "local" || p.Class == "lan" {
+		if j.hybrid() && a.Reasoning == "" {
+			attempt.AutoEffort = true
+			a.Reasoning = effortFor(*t, p)
+		}
+		if j.hybrid() || p.Class == "local" || p.Class == "lan" {
 			attempt.Reasoning = a.Reasoning
 			if attempt.Reasoning == "" {
 				attempt.Reasoning = "auto"
@@ -218,6 +229,9 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 		c.active[key] = lease
 		ctx = core.WithThinkingBuffer(ctx, &lease.thinking)
 		call := buildCall(j, *t, p, cat)
+		call.Agent.Reasoning = a.Reasoning
+		call.AutoEffort = attempt.AutoEffort
+		c.connectBoard(j, t, &call, key, lease)
 		call.Resume = len(t.Attempts) > 1
 		if len(call.MCP) > 0 && call.Resume {
 			if prev := t.Attempts[len(t.Attempts)-2]; len(prev.Tools) > 0 {
@@ -300,6 +314,13 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 	last.Tools = l.toolLog
 	last.Rounds = reply.Rounds
 	last.Diagnostic = reply.Diagnostic
+	if reply.EffortFallback {
+		last.Reasoning = "auto"
+		last.AutoEffort = false
+		if last.Diagnostic == "" {
+			last.Diagnostic = "Сервер отклонил автовыбор. Использован режим сервера."
+		}
+	}
 	if seconds := last.End.Sub(last.Start).Seconds(); seconds > 0 {
 		last.Speed = float64(last.Output) / seconds
 	}
