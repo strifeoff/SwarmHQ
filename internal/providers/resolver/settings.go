@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"agentum/internal/policy"
@@ -16,6 +18,43 @@ import (
 // DefaultProviderName is the name of the provider the legacy settings format
 // describes, and the preferred default when a providers list has it.
 const DefaultProviderName = "lan"
+
+// ReadSettingsFile bootstraps a checkout or portable install from its public
+// template. Never fall back to defaults for a broken or unreadable profile.
+func ReadSettingsFile(path string) ([]byte, error) {
+	const example = "settings.example.json"
+	if strings.EqualFold(filepath.Base(path), example) {
+		return nil, fmt.Errorf("%s — шаблон, укажите settings.json для локальных настроек", example)
+	}
+	data, err := os.ReadFile(path)
+	if !errors.Is(err, os.ErrNotExist) || filepath.Base(path) != "settings.json" {
+		return data, err
+	}
+	template := filepath.Join(filepath.Dir(path), example)
+	data, readErr := os.ReadFile(template)
+	if errors.Is(readErr, os.ErrNotExist) {
+		return nil, err
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	if _, err := ParseSettings(data); err != nil {
+		return nil, fmt.Errorf("%s: %w", template, err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, writeErr := f.Write(data)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		os.Remove(path)
+		return nil, err
+	}
+	return data, nil
+}
 
 // The authorization modes of a provider: the empty string is the Bearer key
 // of the keystore or the environment, ChatGPTAuth is the subscription

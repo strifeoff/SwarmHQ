@@ -2,13 +2,44 @@
 /.local-data/
 .DS_Store
 /pid
-/deploy/network/docker/.env
 /portable/bin/
 /agentum
 /agentum-ui
 /Agentum-Windows/
 .agentum/
 .agentum-*/
+
+# Agentum runtime profiles, including .tmp and backup copies.
+# Keep only the clean *.example.json templates under version control.
+settings.json
+settings.json.*
+roles.json
+roles.json.*
+role-library.json
+role-library.json.*
+projects.json
+projects.json.*
+
+# Local credentials, gateway keys and provider overrides.
+.env
+.env.*
+!.env.example
+!.env.sample
+gateway.env
 secrets.env
+secrets.env.*
+secrets.json
+secrets.json.*
+network.json
+network.json.*
+chatgpt-auth.json*
+.codex/auth.json
+*.key
+*.pem
+id_rsa
+id_ed25519
+id_ecdsa
+*-client.txt
+*-node.txt
 .gateway/
 .toolchain/

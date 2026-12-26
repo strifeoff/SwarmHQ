@@ -631,7 +631,7 @@ func guardProject(opts options, wsRoot string, out io.Writer) error {
 
 // loadSettings reads and parses the settings file.
 func loadSettings(path string) (*resolver.Settings, []byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := resolver.ReadSettingsFile(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("настройки: %w", err)
 	}

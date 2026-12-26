@@ -178,24 +178,7 @@ if [ "$check" = 1 ]; then
     exit 0
 fi
 
-# The settings file is created with a sane default on the first start; the
-# providers and the models are managed from the interface afterwards.
-if [ ! -f settings.json ]; then
-    cat > settings.json <<'EOF'
-{
-  "model": "lan/main",
-  "providers": [
-    {
-      "name": "lan",
-      "endpoint": "http://127.0.0.1:11434/v1",
-      "models": []
-    }
-  ]
-}
-EOF
-    echo "Создан settings.json с настройкой по умолчанию (сервер http://127.0.0.1:11434/v1)."
-    echo "Адрес сервера — в settings.json; провайдеры и модели — в интерфейсе."
-fi
+# Both the UI and CLI initialize a missing profile from settings.example.json.
 
 # The self-development project needs its specification and a git repository:
 # every change of the agent's own code needs a committed state to return to.

@@ -72,7 +72,7 @@ func bannerLine(contour string) string {
 
 func run(path string, input io.Reader, out io.Writer, opts options) error {
 	fmt.Fprintln(out, bannerLine(opts.contour))
-	data, err := os.ReadFile(path)
+	data, err := resolver.ReadSettingsFile(path)
 	if err != nil {
 		return fmt.Errorf("настройки: %w", err)
 	}

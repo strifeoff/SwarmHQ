@@ -30,18 +30,7 @@ rem never part of the repository.
 if exist secrets.env (
     for /f "usebackq eol=# tokens=1,* delims==" %%K in ("secrets.env") do set "%%K=%%L"
 )
-if not exist settings.json (
-    (
-        echo {
-        echo   "model": "lan/main",
-        echo   "providers": [
-        echo     { "name": "lan", "endpoint": "http://127.0.0.1:11434/v1", "models": [] }
-        echo   ]
-        echo }
-    ) > settings.json
-    echo Создан settings.json с настройкой по умолчанию ^(сервер http://127.0.0.1:11434/v1^).
-    echo Адрес сервера — в settings.json; провайдеры и модели — в интерфейсе.
-)
+rem Both the UI and CLI initialize a missing profile from settings.example.json.
 rem The self-development project needs its specification and a git repository.
 if "%selfdev%"=="1" (
     if not exist selfdev.json (

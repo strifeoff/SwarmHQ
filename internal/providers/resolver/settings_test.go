@@ -1,6 +1,8 @@
 package resolver
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -12,6 +14,50 @@ const twoProviders = `{
     {"name": "lan", "endpoint": "http://127.0.0.1:11434/v1", "models": ["qwen3"]}
   ]
 }`
+
+func TestReadSettingsFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	template := filepath.Join(dir, "settings.example.json")
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ReadSettingsFile(path); !os.IsNotExist(err) {
+		t.Fatalf("missing profile without a template: %v", err)
+	}
+	write(template, "{")
+	if _, err := ReadSettingsFile(path); err == nil {
+		t.Fatal("invalid template accepted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("invalid template created a profile")
+	}
+	write(template, twoProviders)
+	for _, name := range []string{template, filepath.Join(dir, "other.json")} {
+		if _, err := ReadSettingsFile(name); err == nil {
+			t.Fatalf("unexpected profile: %s", name)
+		}
+	}
+	check := func(want string) {
+		t.Helper()
+		data, err := ReadSettingsFile(path)
+		if err != nil || string(data) != want {
+			t.Fatalf("unexpected profile contents, err=%v", err)
+		}
+		onDisk, err := os.ReadFile(path)
+		if err != nil || string(onDisk) != want {
+			t.Fatalf("unexpected file contents, err=%v", err)
+		}
+	}
+	check(twoProviders)
+	for _, local := range []string{`{"endpoint":"http://localhost:9000/v1"}`, "{", ""} {
+		write(path, local)
+		check(local)
+	}
+}
 
 func TestParseSettingsLegacy(t *testing.T) {
 	s, err := ParseSettings([]byte(`{"endpoint":"http://127.0.0.1:11434/v1","model":"qwen3"}`))
