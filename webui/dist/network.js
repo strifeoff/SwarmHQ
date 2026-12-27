@@ -28,6 +28,7 @@ function stopNetworkView() {
   netField("client-key").value = "";
   netField("node-key").value = "";
   netConfig = null;
+  cloudView = null;
 }
 
 function netLayout() {
@@ -55,16 +56,31 @@ function netCheck(parent, label, checked) {
   return input;
 }
 
-function drawShares(items, selected) {
+function drawShares(items, selected, list = netField("shares"), decorate) {
   const selectedIDs = new Set(selected.map(m => m.id));
-  const models = new Map(items.map(m => [m.id, m]));
-  for (const m of selected) models.set(m.id, m);
-  const list = netField("shares");
+  const models = new Map(selected.map(m => [m.id, m]));
+  for (const m of items) if (!models.has(m.id)) models.set(m.id, m);
   list.replaceChildren();
   for (const model of models.values()) {
     const box = node("div", "net-share");
     const enabled = netCheck(box, model.id, selectedIDs.has(model.id));
-    const details = node("div", "net-grid");
+    box.dataset.name = model.id.toLowerCase();
+    box.readShare = box.readCloud = () => null;
+    list.appendChild(box);
+    // Providers can list hundreds of models. Create controls only on demand.
+    let details;
+    enabled.onchange = () => {
+      if (enabled.checked && !details) {
+        details = node("div", "net-grid");
+        drawShareOptions(box, enabled, details, model, decorate);
+      }
+      details?.classList.toggle("hidden", !enabled.checked);
+    };
+    enabled.onchange();
+  }
+}
+
+function drawShareOptions(box, enabled, details, model, decorate) {
     const tools = netCheck(details, "Вызовы функций", model.tools);
     const vision = netCheck(details, "Изображения", model.vision);
     const field = (label, type, value) => {
@@ -80,20 +96,140 @@ function drawShares(items, selected) {
     };
     const specialty = field("Специализация", "text", model.specialty);
     const context = field("Контекст в токенах", "number", model.context);
+    if (decorate) decorate(box, details, model, enabled);
     box.appendChild(details);
-    const toggle = () => details.classList.toggle("hidden", !enabled.checked);
-    enabled.onchange = toggle;
-    toggle();
     box.readShare = () => enabled.checked ? {
       ...model, tools: tools.checked, vision: vision.checked, context: Number(context.value),
       specialty: specialty.value.trim()
     } : null;
-    list.appendChild(box);
-  }
 }
 
 function readShares() {
   return [...netField("shares").children].map(box => box.readShare()).filter(Boolean);
+}
+
+let cloudView = null;
+function cloudDirty(dirty = true) {
+  netField("cloud-apply").disabled = netField("cloud-reset").disabled = !dirty;
+  netField("cloud-note").textContent = dirty ? "Права изменятся после применения" : "";
+}
+
+function filterCloud() {
+  const search = netField("cloud-search").value.toLowerCase().trim();
+  for (const box of netField("cloud-list").children) box.hidden = !box.dataset.name.includes(search);
+}
+
+function drawCloud(data) {
+  cloudView = data;
+  const available = data.cloudModels || [];
+  const selected = (netConfig.cloud || []).filter(s => !s.personal);
+  const personal = (netConfig.cloud || []).filter(s => s.personal);
+  const toggle = netField("personal-on");
+  toggle.checked = !!personal.length;
+  toggle.disabled = !personal.length && !data.personalModels?.length;
+  netField("personal-note").textContent = data.personalNote || "";
+  netField("personal-id").value = personal[0]?.clients[0]?.id || "";
+  netField("personal-settings").hidden = !toggle.checked;
+  drawShares(data.personalModels || [], personal.map(s => s.model), netField("personal-list"));
+  const list = netField("cloud-list");
+  netField("cloud-count").textContent = "Выбрано " + (selected.length + personal.length);
+  netField("cloud-search").value = "";
+  netField("cloud-search").hidden = available.length < 6;
+  netField("cloud-notes").textContent = [
+    ...(!available.length && !data.personalModels?.length ? ["Для доступа по API добавьте модели и ключ в разделе провайдеров, затем перезапустите Agentum."] : []),
+    ...(data.cloudNotes || [])
+  ].join("\n");
+  drawShares(available, selected.map(s => s.model), list, (box, details, model, enabled) => {
+    const saved = selected.find(s => s.model.id === model.id);
+    const grants = node("div", "net-grants");
+    const rows = node("div");
+    const add = node("button", "ghost", "+ Клиент");
+    add.type = "button";
+    function append(client = {id:"", monthly:100000}) {
+      const row = node("div", "net-grant");
+      const field = (label, type, value) => {
+        const wrapper = node("label", "field");
+        const input = node("input");
+        input.type = type;
+        input.value = value;
+        input.autocomplete = "off";
+        wrapper.append(node("span", "field-label", label), input);
+        row.append(wrapper);
+        return input;
+      };
+      const id = field("ID клиента", "text", client.id);
+      id.placeholder = "pc2";
+      id.maxLength = 63;
+      const monthly = field("Токенов в месяц", "number", client.monthly);
+      monthly.min = "0"; monthly.max = "1000000000000"; monthly.step = "1";
+      const remove = node("button", "ghost", "Убрать");
+      remove.type = "button";
+      remove.onclick = () => {
+        row.remove();
+        if (!rows.children.length) { enabled.checked = false; enabled.onchange(); }
+        cloudDirty();
+      };
+      row.readGrant = () => {
+        if (!monthly.value || !monthly.checkValidity() || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(id.value.trim()) ||
+            /^(ag_client_|ag_node_|sk-)/.test(id.value.trim())) {
+          throw Error(model.id + " · укажите ID клиента (не ключ) и целый лимит от 0");
+        }
+        return {id:id.value.trim(), monthly:Number(monthly.value)};
+      };
+      row.append(remove);
+      rows.append(row);
+      return id;
+    }
+    for (const g of saved?.clients || []) append(g);
+    if (!rows.children.length) append();
+    enabled.addEventListener("change", () => { if (enabled.checked && !rows.children.length) append(); });
+    add.onclick = () => { append().focus(); cloudDirty(); };
+    grants.append(rows, add);
+    details.append(grants);
+    box.readCloud = () => {
+      const share = box.readShare();
+      if (!share) return null;
+      return {model:share, clients:[...rows.children].map(r => r.readGrant())};
+    };
+  });
+  cloudDirty(false);
+}
+
+function readCloud() {
+  const shares = [...netField("cloud-list").children].map(box => box.readCloud()).filter(Boolean);
+  if (netField("personal-on").checked) {
+    const id = netField("personal-id").value.trim();
+    if (!id || /^(ag_client_|ag_node_|sk-)/i.test(id)) throw Error("Укажите ID своего клиента, например pc2. Ключ сюда вводить нельзя.");
+    const models = [...netField("personal-list").children].map(box => box.readShare()).filter(Boolean);
+    if (!models.length) throw Error("Выберите хотя бы одну личную модель ChatGPT или отключите доступ.");
+    for (const model of models) shares.push({personal:true, model, clients:[{id, monthly:0}]});
+  }
+  return shares;
+}
+
+function showCloudUsage(data) {
+  const list = netField("usage");
+  const fmt = n => Number(n).toLocaleString("ru-RU");
+  netField("usage-title").textContent = "Расход клиентов · " + data.month + " UTC";
+  list.replaceChildren();
+  for (const row of data.cloudUsage || []) {
+    const share = data.config.cloud?.find(s => s.model.id === row.model);
+    const limit = share?.clients.find(g => g.id === row.client)?.monthly;
+    const total = row.input + row.output;
+    const detail = ["Запросов " + fmt(row.requests), "Вход " + fmt(row.input), "Выход " + fmt(row.output),
+      row.reserved && "Резерв " + fmt(row.reserved), row.errors && "Ошибок " + row.errors,
+      row.estimated && "По оценке " + row.estimated, row.cost && "≈ $" + row.cost.toFixed(5)].filter(Boolean);
+    netRow(list, row.client + " · " + row.model, detail.join(" · "),
+      fmt(total) + (limit == null ? " · доступ закрыт" : share.personal ? " · подписка" : " / " + (limit ? fmt(limit) : "∞")),
+      limit && total >= limit ? "net-warning" : "net-good");
+    if (limit) {
+      const bar = node("progress");
+      bar.max = limit; bar.value = total + row.reserved;
+      bar.setAttribute("aria-label", row.client + " · " + row.model);
+      list.lastElementChild.firstElementChild.append(bar);
+    }
+  }
+  if (!list.children.length) list.append(node("div","muted","В этом месяце облачных запросов ещё нет."));
 }
 
 function netRead() {
@@ -136,6 +272,7 @@ function fillNetwork(data) {
   }
   netField("found").textContent = "";
   drawShares([], c.shares || []);
+  drawCloud(data);
   netLayout();
 }
 
@@ -148,6 +285,7 @@ function netRow(parent, name, detail, note, status) {
 }
 
 function netLive(data, tasks) {
+  showCloudUsage(data);
   const me = data.self;
   netField("status").textContent = data.status + (me.id ? " · " + me.id : "");
   netField("problem").textContent = [data.error, data.clientError].filter(Boolean).join(" · ");
@@ -162,7 +300,7 @@ function netLive(data, tasks) {
     const ready = n.online && !n.paused && n.models?.length;
     const label = !n.online ? "Нет связи" : n.paused ? "Пауза" : !ready ? "Нет моделей" :
       n.busy + "/" + n.limit + " · " + n.tokensPerSecond.toFixed(1) + " ток/с · " + n.rttMs + " мс";
-    netRow(nodes, n.name + " · " + n.id, (n.models || []).map(m => m.id).join(", "), label, ready ? "net-good" : "muted");
+    netRow(nodes, n.name + " · " + n.id, (n.models || []).map(m => (m.cloud ? "Облако · " : "") + m.id).join(", "), label, ready ? "net-good" : "muted");
   }
   if (!nodes.children.length) nodes.appendChild(node("div", "muted", "Нет доступных узлов. Проверьте подключение и группу ключа."));
   const jobs = netField("tasks");
@@ -203,6 +341,11 @@ async function saveNetwork(test) {
   const generation = netGeneration;
   status.textContent = test ? "Проверка…" : "Сохранение…";
   try {
+    if (!test && !netField("cloud-apply").disabled && ["node","mixed"].includes(config.mode)) {
+      status.textContent = "Для сохранения облачных моделей нажмите «Применить доступ»";
+      return;
+    }
+    if (test && ["node","mixed"].includes(config.mode)) config.cloud = readCloud();
     await api("/api/network" + (test ? "/test" : ""), {method:"POST", body:config});
     if (generation !== netGeneration) return;
     if (!test) openNetwork();
@@ -236,9 +379,42 @@ function queueNetworkSave(){
   },650);
 }
 el("pane-network").addEventListener("input",event=>{
+  if (event.target.closest("#net-cloud")) {
+    if (event.target.id !== "net-cloud-search") {
+      cloudDirty();
+      const personal = netField("personal-on").checked;
+      netField("personal-settings").hidden = !personal;
+      const count = list => netField(list).querySelectorAll(".net-share > .net-check input:checked").length;
+      netField("cloud-count").textContent = "Выбрано " + (count("cloud-list") + (personal ? count("personal-list") : 0));
+    }
+    return;
+  }
   if(!["INPUT","SELECT","TEXTAREA"].includes(event.target.tagName))return;
   queueNetworkSave();
 });
+
+netField("cloud-search").oninput = filterCloud;
+netField("cloud-reset").onclick = () => drawCloud(cloudView);
+netField("cloud-apply").onclick = async () => {
+  if (!netConfig) return;
+  const generation = netGeneration;
+  const note = netField("cloud-note");
+  try {
+    const cloud = readCloud();
+    clearTimeout(netAutosave);
+    el("pane-network").inert = true;
+    note.textContent = "Применение…";
+    await netWrites;
+    if (generation !== netGeneration || !netConfig) return;
+    const config = {...netRead(), cloud};
+    await api("/api/network", {method:"POST",body:config});
+    if (generation !== netGeneration) return;
+    openNetwork();
+    el("settings-modal-status").textContent = "Правила доступа сохранены";
+  } catch (e) {
+    if (generation === netGeneration) note.textContent = e.message;
+  } finally { el("pane-network").inert = false; }
+};
 
 netField("mode").onchange = netLayout;
 netField("enabled").onchange = netLayout;

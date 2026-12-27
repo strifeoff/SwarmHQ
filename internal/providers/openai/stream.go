@@ -61,7 +61,11 @@ func (c *Client) Generate(ctx context.Context, model string, messages []core.Mes
 		Tools           []core.ToolSpec `json:"tools,omitempty"`
 		Stream          bool            `json:"stream"`
 		ReasoningEffort string          `json:"reasoning_effort,omitempty"`
-	}{sampling, model, messages, tools, true, core.Reasoning(ctx)}
+		Options         map[string]bool `json:"stream_options,omitempty"`
+	}{sampling, model, messages, tools, true, core.Reasoning(ctx), nil}
+	if c.includeUsage {
+		input.Options = map[string]bool{"include_usage": true}
+	}
 	ctx, onEvent, stop := core.GuardProvider(ctx, onEvent)
 	defer stop()
 	resp, err := c.do(ctx, http.MethodPost, "/chat/completions", input, c.stream)

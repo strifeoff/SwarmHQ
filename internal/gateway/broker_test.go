@@ -103,7 +103,7 @@ func TestLeaseAndDelivery(t *testing.T) {
 	g.mu.Lock()
 	g.nodes[node.key()].seen = time.Now().Add(-2 * mesh.Lease)
 	g.mu.Unlock()
-	if g.catalog(user.Group)[0].Online {
+	if g.catalog(user)[0].Online {
 		t.Fatal("old heartbeat still online")
 	}
 	if _, err := g.register(node, dup); err != nil {

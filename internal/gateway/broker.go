@@ -31,6 +31,7 @@ type limit struct {
 	count, active int
 }
 type worker struct {
+	access  map[string][]string
 	view    mesh.Node
 	session string
 	seen    time.Time
@@ -57,15 +58,25 @@ func New(store *Store) *Gateway {
 	return &Gateway{store: store, nodes: map[string]*worker{}, jobs: map[string]*job{}, limits: map[string]*limit{}}
 }
 
-func (g *Gateway) catalog(group string) []mesh.Node {
+func (w *worker) allows(model mesh.Model, client string) bool {
+	return !model.Cloud || slices.Contains(w.access[model.ID], client)
+}
+
+func (g *Gateway) catalog(p Principal) []mesh.Node {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := []mesh.Node{}
 	for k, w := range g.nodes {
-		if !strings.HasPrefix(k, group+"/node/") {
+		if !strings.HasPrefix(k, p.Group+"/node/") {
 			continue
 		}
 		n := w.view
+		n.Models = nil
+		for _, model := range w.view.Models {
+			if w.allows(model, p.ID) {
+				n.Models = append(n.Models, model)
+			}
+		}
 		n.Online = w.live()
 		out = append(out, n)
 	}
@@ -73,9 +84,30 @@ func (g *Gateway) catalog(group string) []mesh.Node {
 	return out
 }
 func (g *Gateway) register(p Principal, h mesh.Hello) (mesh.Ack, error) {
-	var ack mesh.Ack
+	ack := mesh.Ack{CloudAccess: true}
 	if !mesh.Identifier.MatchString(h.Session) || len(h.Running) > 16 {
 		return ack, errors.New("invalid session")
+	}
+	access := make(map[string][]string)
+	if len(h.Cloud)+len(h.Node.Models) > 128 {
+		return ack, errors.New("too many models")
+	}
+	for _, m := range h.Node.Models {
+		if m.Cloud {
+			return ack, errors.New("cloud model without permissions")
+		}
+	}
+	for _, offer := range h.Cloud {
+		if !offer.Model.Cloud || len(offer.Clients) == 0 || len(offer.Clients) > 128 {
+			return ack, errors.New("invalid cloud offer")
+		}
+		for _, id := range offer.Clients {
+			if !mesh.Identifier.MatchString(id) {
+				return ack, errors.New("invalid client ID")
+			}
+		}
+		access[offer.Model.ID] = offer.Clients
+		h.Node.Models = append(h.Node.Models, offer.Model)
 	}
 	if err := h.Node.Validate(); err != nil {
 		return ack, err
@@ -97,6 +129,7 @@ func (g *Gateway) register(p Principal, h mesh.Hello) (mesh.Ack, error) {
 	h.Node.ID = p.ID
 	h.Node.Busy = w.view.Busy
 	w.view = h.Node
+	w.access = access
 	w.seen = time.Now()
 	ack.ID = p.ID
 	// A lost poll response or exhausted upload retries leave no worker for this job.
@@ -208,7 +241,7 @@ func (g *Gateway) infer(ctx context.Context, p Principal, req mesh.Request, emit
 	}
 	found := false
 	for _, m := range w.view.Models {
-		if m.ID == local {
+		if m.ID == local && w.allows(m, p.ID) {
 			if len(req.Tools) > 0 && !m.Tools {
 				g.mu.Unlock()
 				return u, errors.New("function calling not enabled for model")
@@ -225,7 +258,7 @@ func (g *Gateway) infer(ctx context.Context, p Principal, req mesh.Request, emit
 		g.mu.Unlock()
 		return u, errors.New("queue full")
 	}
-	j := &job{work: mesh.Work{ID: mesh.ID(), Request: req}, owner: w, packets: make(chan mesh.Packet, 4), done: make(chan struct{}), lost: make(chan struct{})}
+	j := &job{work: mesh.Work{ID: mesh.ID(), ClientID: p.ID, Request: req}, owner: w, packets: make(chan mesh.Packet, 4), done: make(chan struct{}), lost: make(chan struct{})}
 	g.jobs[j.work.ID] = j
 	w.queue = append(w.queue, j)
 	w.wake()

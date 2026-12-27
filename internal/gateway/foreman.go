@@ -28,7 +28,7 @@ type team struct {
 func (t *team) Rules() orchestr.Routing {
 	return orchestr.Routing{Enabled: true, Parallel: true, AutoModel: true, AutoNode: true, Reassign: true, Max: 4, Preference: "баланс скорости и качества"}
 }
-func (t *team) Nodes(context.Context) ([]mesh.Node, error) { return t.g.catalog(t.p.Group), nil }
+func (t *team) Nodes(context.Context) ([]mesh.Node, error) { return t.g.catalog(t.p), nil }
 func (t *team) LocalModels() []string                      { return nil }
 func (t *team) Resolve(ref string) (core.Provider, string, error) {
 	id, ok := strings.CutPrefix(ref, mesh.Prefix)
@@ -43,7 +43,7 @@ func (t *team) ProviderFor(ref string) (policy.ProviderInfo, error) {
 }
 func (t *team) Models(ctx context.Context) ([]string, error) {
 	var ids []string
-	for _, n := range t.g.catalog(t.p.Group) {
+	for _, n := range t.g.catalog(t.p) {
 		if n.Online && !n.Paused {
 			for _, m := range n.Models {
 				ids = append(ids, n.ID+"/"+m.ID)

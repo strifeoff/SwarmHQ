@@ -15,6 +15,7 @@ import (
 	"agentum/internal/core"
 	"agentum/internal/mesh"
 	"agentum/internal/providers/openai"
+	"agentum/internal/providers/resolver"
 )
 
 var transport = &http.Client{
@@ -90,14 +91,15 @@ func pause(ctx context.Context, d time.Duration) bool {
 }
 
 type worker struct {
-	manager *Manager
-	cfg     Config
-	session string
-	mu      sync.Mutex
-	self    mesh.Node
-	ready   bool
-	running map[string]context.CancelFunc
-	recent  map[string]time.Time
+	manager    *Manager
+	cfg        Config
+	session    string
+	mu         sync.Mutex
+	self       mesh.Node
+	ready      bool
+	cloudReady bool
+	running    map[string]context.CancelFunc
+	recent     map[string]time.Time
 }
 
 func (w *worker) rpc(ctx context.Context, path string, input, output any) (int, error) {
@@ -134,7 +136,7 @@ func (m *Manager) run(ctx context.Context, c Config) {
 	var refresh time.Time
 	backoff := time.Second
 	for ctx.Err() == nil {
-		if !c.Paused && time.Since(refresh) > 25*time.Second {
+		if !c.Paused && len(c.Shares) > 0 && time.Since(refresh) > 25*time.Second {
 			// Advertise only selected models that the local server actually lists.
 			var available []mesh.Model
 			items, _ := m.Discover(ctx)
@@ -158,13 +160,14 @@ func (m *Manager) run(ctx context.Context, c Config) {
 		if c.ShareMetrics || c.hasLimits() {
 			metrics = ReadResources(ctx)
 		}
+		offers, offerErr := m.offers(c.Cloud)
 		w.mu.Lock()
 		w.self.Protocol = 1
 		if c.ShareMetrics {
 			w.self.Resources = metrics
 		}
 		w.self.Paused = c.Paused || c.LocalFirst && m.local.Load() > 0 || !c.permits(metrics)
-		h := mesh.Hello{Session: w.session, Node: w.self}
+		h := mesh.Hello{Session: w.session, Node: w.self, Cloud: offers}
 		for id := range w.running {
 			h.Running = append(h.Running, id)
 		}
@@ -179,6 +182,7 @@ func (m *Manager) run(ctx context.Context, c Config) {
 		_, err := w.rpc(ctx, "heartbeat", h, &ack)
 		w.mu.Lock()
 		w.ready = err == nil
+		w.cloudReady = err == nil && ack.CloudAccess && len(offers) > 0
 		if err == nil {
 			w.self.ID = ack.ID
 			w.self.RTT = time.Since(start).Milliseconds()
@@ -199,17 +203,20 @@ func (m *Manager) run(ctx context.Context, c Config) {
 		state := "Узел подключён"
 		if h.Node.Paused {
 			state = "Приём приостановлен"
-		} else if len(h.Node.Models) == 0 {
-			state = "Локальные модели недоступны"
+		} else if len(h.Node.Models)+len(offers) == 0 {
+			state = "Нет доступных моделей"
 		}
-		w.status(state, nil)
+		if len(c.Cloud) > 0 && !ack.CloudAccess {
+			offerErr = errors.New(updateGateway)
+		}
+		w.status(state, offerErr)
 		pause(ctx, 4*time.Second)
 	}
 }
 func (w *worker) poll(ctx context.Context) {
 	for ctx.Err() == nil {
 		w.mu.Lock()
-		can := w.ready && !w.self.Paused && len(w.self.Models) > 0
+		can := w.ready && !w.self.Paused && (len(w.self.Models) > 0 || w.cloudReady)
 		w.mu.Unlock()
 		if !can || w.cfg.LocalFirst && w.manager.local.Load() != 0 {
 			pause(ctx, 400*time.Millisecond)
@@ -273,6 +280,8 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 		return 0, 0, errors.New(msg)
 	}
 	var share *mesh.Model
+	var grant Grant
+	var personal bool
 	if w.cfg.LocalFirst && w.manager.local.Load() != 0 || w.cfg.hasLimits() && !w.cfg.permits(ReadResources(ctx)) {
 		return fail("worker resource limit")
 	}
@@ -281,6 +290,22 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 			share = &w.cfg.Shares[i]
 			break
 		}
+	}
+	for i := range w.cfg.Cloud {
+		s := &w.cfg.Cloud[i]
+		if s.Model.ID != req.Model {
+			continue
+		}
+		w.mu.Lock()
+		ready := w.cloudReady
+		w.mu.Unlock()
+		g, allowed := s.grant(job.ClientID)
+		if !ready || !allowed {
+			return fail("облачная модель недоступна клиенту")
+		}
+		share, grant = &s.Model, g
+		personal = s.Personal
+		break
 	}
 	if share == nil || w.cfg.Paused {
 		return fail("model not shared")
@@ -300,27 +325,52 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 	if share.Context > 0 && core.MessagesTokens(msgs) > share.Context {
 		return fail("context limit")
 	}
-	p, err := w.manager.source(req.Model)
-	if err != nil {
-		return fail("unknown local provider")
+	var p resolver.ProviderConfig
+	var client generator
+	if personal {
+		p, client, err = w.manager.personalSource(req.Model)
+		if err != nil {
+			return fail("личный доступ недоступен. Проверьте вход в ChatGPT и настройки на узле")
+		}
+	} else if share.Cloud {
+		p, err = w.manager.cloudSource(req.Model)
+		if err == nil {
+			client, err = w.manager.cloudClient(p)
+		}
+	} else {
+		p, err = w.manager.source(req.Model)
+		if err == nil {
+			client, err = w.manager.localClient(p)
+		}
 	}
-	client, err := w.manager.localClient(p)
 	if err != nil {
-		return fail("local provider unavailable")
+		return fail("провайдер узла недоступен")
 	}
 	for w.cfg.LocalFirst && w.manager.local.Load() > 0 {
 		if !pause(ctx, 150*time.Millisecond) {
 			return 0, 0, ctx.Err()
 		}
 	}
+	var hold reservation
+	if share.Cloud {
+		hold, err = w.manager.reserve(req, msgs, p, grant)
+		if err != nil {
+			return fail(err.Error())
+		}
+		req.Sampling = hold.sampling
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	stopped := make(chan struct{})
+	defer func() { cancel(); <-stopped }()
 	events := make(chan core.StreamEvent, 128)
 	finished := make(chan error, 1)
 	var usage openai.Usage
 	go func() {
+		defer close(stopped)
 		defer close(events)
-		finished <- client.Generate(core.WithReasoning(ctx, req.Reasoning), strings.TrimPrefix(req.Model, p.Name+"/"), msgs, req.Tools, req.Sampling, func(e core.StreamEvent) error {
+		replyBytes := 0
+		runErr := client.Generate(core.WithReasoning(ctx, req.Reasoning), strings.TrimPrefix(req.Model, p.Name+"/"), msgs, req.Tools, req.Sampling, func(e core.StreamEvent) error {
+			replyBytes += len(e.Text) + len(e.Arguments) + len(e.Name)
 			core.StreamFragment(ctx, e)
 			select {
 			case events <- e:
@@ -329,9 +379,29 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 				return ctx.Err()
 			}
 		}, func(u openai.Usage) { usage = u })
+		estimated := false
+		if usage.PromptTokens <= 0 || usage.PromptTokens > 100000000 {
+			usage.PromptTokens = core.MessagesTokens(msgs)
+			if share.Cloud {
+				usage.PromptTokens = hold.input
+			}
+			estimated = true
+		}
+		if usage.CompletionTokens <= 0 || usage.CompletionTokens > 100000000 {
+			usage.CompletionTokens = (replyBytes + 3) / 4
+			estimated = true
+		}
+		if share.Cloud {
+			if runErr != nil && replyBytes == 0 && estimated && ctx.Err() == nil {
+				usage = openai.Usage{}
+			}
+			if e := w.manager.settle(hold, p, usage, estimated, runErr != nil); e != nil {
+				runErr = e
+			}
+		}
+		finished <- runErr
 	}()
 	packet := mesh.Packet{}
-	var replyBytes int
 	timer := time.NewTicker(60 * time.Millisecond)
 	defer timer.Stop()
 	flush := func() error {
@@ -349,13 +419,18 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 				err := <-finished
 				packet.Done = true
 				if err != nil {
-					packet.Error = "локальная модель не ответила"
-					if strings.Contains(err.Error(), "401") {
-						packet.Error = "проверьте ключ локальной модели на узле"
+					packet.Error = "модель узла не ответила"
+					switch {
+					case err.Error() == accountError:
+						packet.Error = accountError
+					case strings.Contains(err.Error(), "401"), strings.Contains(err.Error(), "403"):
+						packet.Error = "проверьте API-ключ и доступ к модели на узле"
+						if personal {
+							packet.Error = "проверьте вход в ChatGPT и доступ к модели на узле"
+						}
+					case strings.Contains(err.Error(), "429"):
+						packet.Error = "превышен лимит провайдера узла"
 					}
-				}
-				if usage.PromptTokens+usage.CompletionTokens == 0 {
-					usage = openai.Usage{PromptTokens: core.MessagesTokens(msgs), CompletionTokens: (replyBytes + 3) / 4}
 				}
 				packet.Usage = &usage
 				if e := flush(); e != nil {
@@ -363,7 +438,6 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 				}
 				return usage.PromptTokens + usage.CompletionTokens, usage.CompletionTokens, err
 			}
-			replyBytes += len(ev.Text) + len(ev.Arguments)
 			packet.Events = append(packet.Events, ev)
 			if len(packet.Events) < 64 && packet.Seq > 0 {
 				continue

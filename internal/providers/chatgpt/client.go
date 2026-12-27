@@ -44,9 +44,10 @@ const (
 // Config describes one ChatGPT-subscription provider. Auth supplies and
 // refreshes the subscription tokens; it is required.
 type Config struct {
-	Auth       *chatgptauth.Store
-	BaseURL    string
-	Originator string
+	RequiredBinding string
+	Auth            *chatgptauth.Store
+	BaseURL         string
+	Originator      string
 	// HTTP and Stream override the clients, for the tests.
 	HTTP   *http.Client
 	Stream *http.Client
@@ -56,11 +57,12 @@ type Config struct {
 // openai.Client, so the provider registry routes it like any other provider
 // and the usage middleware accounts it through ChatStreamUsage.
 type Client struct {
-	base       string
-	originator string
-	auth       *chatgptauth.Store
-	http       *http.Client
-	stream     *http.Client
+	requiredBinding string
+	base            string
+	originator      string
+	auth            *chatgptauth.Store
+	http            *http.Client
+	stream          *http.Client
 }
 
 // New validates the configuration and builds the client. A bare origin uses
@@ -98,11 +100,12 @@ func New(cfg Config) (*Client, error) {
 		}
 	}
 	return &Client{
-		base:       strings.TrimRight(u.String(), "/"),
-		originator: originator,
-		auth:       cfg.Auth,
-		http:       httpClient,
-		stream:     streamClient,
+		requiredBinding: cfg.RequiredBinding,
+		base:            strings.TrimRight(u.String(), "/"),
+		originator:      originator,
+		auth:            cfg.Auth,
+		http:            httpClient,
+		stream:          streamClient,
 	}, nil
 }
 
@@ -113,6 +116,9 @@ func (c *Client) do(ctx context.Context, method, path string, input interface{},
 	tokens, err := c.auth.ValidToken(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if c.requiredBinding != "" && tokens.Binding() != c.requiredBinding {
+		return nil, errors.New("chatgpt: аккаунт на узле изменился")
 	}
 	var body io.Reader
 	if input != nil {

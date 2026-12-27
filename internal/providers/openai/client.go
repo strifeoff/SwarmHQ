@@ -39,9 +39,11 @@ const (
 // interface, for instance; the environment variable wins when both are set,
 // so rotating a key by exporting it stays possible without a restart.
 type Config struct {
-	Endpoint   string
-	APIKeyEnv  string
-	APIKeyFunc func() string
+	IncludeUsage    bool
+	StreamTransport http.RoundTripper
+	Endpoint        string
+	APIKeyEnv       string
+	APIKeyFunc      func() string
 	// APIKeyCtxFunc supplies the Bearer token with the request context: the
 	// Qwen sign-in refreshes its token on demand, which needs the context.
 	// It wins over APIKeyEnv and APIKeyFunc when set.
@@ -61,6 +63,7 @@ type wireUsage struct {
 }
 
 type Client struct {
+	includeUsage  bool
 	windowMu      sync.RWMutex
 	windows       map[string]int
 	base          string
@@ -111,14 +114,18 @@ func New(cfg Config) (*Client, error) {
 		root += "/v1"
 	}
 	stop := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if cfg.StreamTransport == nil {
+		cfg.StreamTransport = transport
+	}
 	return &Client{
+		includeUsage:  cfg.IncludeUsage,
 		base:          root,
 		apiKeyEnv:     cfg.APIKeyEnv,
 		apiKeyFunc:    cfg.APIKeyFunc,
 		apiKeyCtxFunc: cfg.APIKeyCtxFunc,
 		http:          &http.Client{Transport: transport, Timeout: 60 * time.Second, CheckRedirect: stop},
 		stream: &http.Client{
-			Transport:     transport,
+			Transport:     cfg.StreamTransport,
 			CheckRedirect: stop,
 		},
 	}, nil

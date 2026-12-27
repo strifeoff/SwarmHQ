@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -44,6 +45,7 @@ type Config struct {
 	LocalFirst   bool             `json:"localFirst"`
 	Paused       bool             `json:"paused"`
 	Shares       []mesh.Model     `json:"shares"`
+	Cloud        []CloudShare     `json:"cloud,omitempty"`
 	Routing      orchestr.Routing `json:"routing"`
 }
 
@@ -55,16 +57,23 @@ type saved struct {
 	Bindings map[string]string `json:"bindings"`
 }
 type State struct {
-	Config      Config      `json:"config"`
-	HasClient   bool        `json:"hasClient"`
-	HasNode     bool        `json:"hasNode"`
-	Status      string      `json:"status"`
-	Error       string      `json:"error,omitempty"`
-	Self        mesh.Node   `json:"self"`
-	Nodes       []mesh.Node `json:"nodes"`
-	ClientError string      `json:"clientError,omitempty"`
+	PersonalModels []mesh.Model `json:"personalModels,omitempty"`
+	PersonalNote   string       `json:"personalNote,omitempty"`
+	CloudModels    []mesh.Model `json:"cloudModels,omitempty"`
+	CloudNotes     []string     `json:"cloudNotes,omitempty"`
+	CloudUsage     []CloudUsage `json:"cloudUsage,omitempty"`
+	Month          string       `json:"month"`
+	Config         Config       `json:"config"`
+	HasClient      bool         `json:"hasClient"`
+	HasNode        bool         `json:"hasNode"`
+	Status         string       `json:"status"`
+	Error          string       `json:"error,omitempty"`
+	Self           mesh.Node    `json:"self"`
+	Nodes          []mesh.Node  `json:"nodes"`
+	ClientError    string       `json:"clientError,omitempty"`
 }
 type Manager struct {
+	cloudTransport http.RoundTripper
 	*providers.Registry
 	file               string
 	settings           *resolver.Settings
@@ -183,6 +192,9 @@ func (m *Manager) Discover(ctx context.Context) ([]mesh.Model, []string) {
 }
 
 func (m *Manager) validate(s *saved, bind bool) error {
+	if err := m.validatePersonal(s, bind); err != nil {
+		return err
+	}
 	if s.KeepRAM < 0 || s.KeepRAM > 1<<24 || s.KeepVRAM < 0 || s.KeepVRAM > 1<<22 || s.MaxCPU < 0 || s.MaxCPU > 100 || s.MaxTemp < 0 || s.MaxTemp > 110 {
 		return errors.New("недопустимые ограничения узла")
 	}
@@ -220,13 +232,12 @@ func (m *Manager) validate(s *saved, bind bool) error {
 	if !s.Hosting() {
 		return nil
 	}
-	if len(s.Shares) == 0 {
-		return errors.New("выберите хотя бы одну локальную модель")
-	}
-	if err := (mesh.Node{Name: s.Device, Limit: s.Limit, Models: s.Shares}).Validate(); err != nil {
-		return err
-	}
+	// Removing the last grant must revoke access even on a cloud-only node.
+	models := append([]mesh.Model(nil), s.Shares...)
 	for _, model := range s.Shares {
+		if model.Cloud {
+			return errors.New("для облачной модели задайте доступ клиентов")
+		}
 		p, err := m.source(model.ID)
 		if err != nil {
 			return err
@@ -238,7 +249,13 @@ func (m *Manager) validate(s *saved, bind bool) error {
 			return errors.New("адрес провайдера изменился. Подтвердите модели заново")
 		}
 	}
-	return nil
+	if err := m.validateCloud(s, bind); err != nil {
+		return err
+	}
+	for _, share := range s.Cloud {
+		models = append(models, share.Model)
+	}
+	return (mesh.Node{Name: s.Device, Limit: s.Limit, Models: models}).Validate()
 }
 func (m *Manager) prepare(c Config) (saved, error) {
 	old := m.snapshot()
@@ -254,6 +271,11 @@ func (m *Manager) prepare(c Config) (saved, error) {
 			c.NodeKey = old.NodeKey
 		}
 	}
+	if len(old.Cloud) > 0 && len(c.Cloud) > 0 && (c.URL != old.URL || c.NodeKey != old.NodeKey) {
+		return saved{}, errors.New("перед сменой сервера или ключа узла снимите доступ ко всем облачным моделям и примените изменения")
+	}
+	// Validation fills provider metadata. Never mutate a live worker's shares.
+	c.Cloud = append([]CloudShare(nil), c.Cloud...)
 	cfg := saved{Config: c, Bindings: map[string]string{}}
 	return cfg, m.validate(&cfg, true)
 }
@@ -268,8 +290,15 @@ func (m *Manager) Test(ctx context.Context, c Config) error {
 		}
 	}
 	if s.Hosting() {
-		if _, err = call(ctx, s.URL, s.NodeKey, "", "/api/node/check", nil, nil); err != nil {
+		var ack mesh.Ack
+		if _, err = call(ctx, s.URL, s.NodeKey, "", "/api/node/check", nil, &ack); err != nil {
 			return err
+		}
+		if len(s.Cloud) > 0 && !ack.CloudAccess {
+			return errors.New(updateGateway)
+		}
+		if len(s.Shares) == 0 {
+			return nil
 		}
 		items, _ := m.Discover(ctx)
 		for _, share := range s.Shares {
@@ -364,6 +393,14 @@ func (m *Manager) View(ctx context.Context) State {
 	m.mu.RUnlock()
 	state.Config.ClientKey = ""
 	state.Config.NodeKey = ""
+	state.CloudModels, state.CloudNotes = m.cloudModels()
+	state.PersonalModels, state.PersonalNote = m.personalModels()
+	state.Month = monthUTC()
+	if rows, err := m.readUsage(state.Month); err == nil {
+		state.CloudUsage = rows
+	} else {
+		state.CloudNotes = append(state.CloudNotes, accountError)
+	}
 	if c.Client() {
 		ns, err := m.catalog(ctx, c)
 		if err != nil {
@@ -460,6 +497,20 @@ func (m *Manager) Models(ctx context.Context) ([]string, error) {
 		return nil, errors.New("сетевой клиент выключен")
 	}
 	return remote.Models(ctx)
+}
+
+// Do not let the embedded registry interpret Network/... as a model name
+// on the default provider on the non-usage paths.
+func (m *Manager) Chat(ctx context.Context, ref string, msgs []core.Message) (string, error) {
+	var acc core.Accumulator
+	if err := m.ChatStream(ctx, ref, msgs, nil, acc.Add); err != nil {
+		return "", err
+	}
+	msg, err := acc.Message()
+	return msg.Content, err
+}
+func (m *Manager) ChatStream(ctx context.Context, ref string, msgs []core.Message, tools []core.ToolSpec, emit func(core.StreamEvent) error) error {
+	return m.ChatStreamUsage(ctx, ref, msgs, tools, emit, nil)
 }
 func (m *Manager) ChatStreamUsage(ctx context.Context, ref string, msgs []core.Message, tools []core.ToolSpec, emit func(core.StreamEvent) error, usageFn func(openai.Usage)) error {
 	if id, ok := strings.CutPrefix(ref, mesh.Prefix); ok {

@@ -72,6 +72,15 @@ type Tokens struct {
 	ExpiresAt    time.Time `json:"expires_at,omitempty"`
 }
 
+// Binding is stable across token refreshes. Only the local node persists it.
+func (t Tokens) Binding() string {
+	if t.AccountID == "" || t.AccessToken == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("agentum-personal-v1\x00" + t.AccountID + "\x00" + strings.ToLower(t.Email)))
+	return "personal:" + hex.EncodeToString(sum[:])
+}
+
 // The sources a Store reports: its own file or the Codex CLI login.
 const (
 	SourceAgentum = "agentum"

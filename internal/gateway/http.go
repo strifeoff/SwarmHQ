@@ -75,10 +75,13 @@ func (g *Gateway) authorize(kind string, fn endpoint) http.HandlerFunc {
 }
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { respond(w, 200, map[string]bool{"ok": true}) })
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Agentum-Cloud-Access", "1")
+		respond(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("GET /v1/models", g.authorize("client", g.models))
 	mux.HandleFunc("POST /v1/chat/completions", g.authorize("client", g.chat))
-	mux.HandleFunc("GET /api/nodes", g.authorize("client", func(w http.ResponseWriter, r *http.Request, p Principal) { respond(w, 200, g.catalog(p.Group)) }))
+	mux.HandleFunc("GET /api/nodes", g.authorize("client", func(w http.ResponseWriter, r *http.Request, p Principal) { respond(w, 200, g.catalog(p)) }))
 	mux.HandleFunc("GET /api/usage", g.authorize("client", func(w http.ResponseWriter, r *http.Request, p Principal) {
 		v, err := g.store.stats(p, nil)
 		if err != nil {
@@ -87,7 +90,9 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		respond(w, 200, v)
 	}))
-	mux.HandleFunc("GET /api/node/check", g.authorize("node", func(w http.ResponseWriter, r *http.Request, p Principal) { w.WriteHeader(204) }))
+	mux.HandleFunc("GET /api/node/check", g.authorize("node", func(w http.ResponseWriter, r *http.Request, p Principal) {
+		respond(w, 200, mesh.Ack{ID: p.ID, CloudAccess: true})
+	}))
 	mux.HandleFunc("POST /api/node/heartbeat", g.authorize("node", func(w http.ResponseWriter, r *http.Request, p Principal) {
 		var h mesh.Hello
 		if read(w, r, &h) < 0 {
@@ -135,7 +140,7 @@ func (g *Gateway) Handler() http.Handler {
 
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request, p Principal) {
 	data := []map[string]any{}
-	for _, n := range g.catalog(p.Group) {
+	for _, n := range g.catalog(p) {
 		if !n.Online || n.Paused {
 			continue
 		}

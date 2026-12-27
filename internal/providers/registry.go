@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"agentum/internal/chatgptauth"
@@ -50,6 +51,23 @@ func WithKeySource(fn func(name string) string) RegistryOption {
 // missing sign-in.
 func WithChatGPTAuth(store *chatgptauth.Store) RegistryOption {
 	return func(r *Registry) { r.chatgptAuth = store }
+}
+
+func (r *Registry) ChatGPTBinding() string {
+	if r == nil || r.chatgptAuth == nil {
+		return ""
+	}
+	t, _ := r.chatgptAuth.Tokens()
+	return t.Binding()
+}
+
+// PersonalChatGPT always uses the built-in endpoint and never falls back to
+// another account or paid API. The client checks again after token refresh.
+func (r *Registry) PersonalChatGPT(binding string, stream *http.Client) (*chatgpt.Client, error) {
+	if binding == "" || r.ChatGPTBinding() != binding {
+		return nil, errors.New("проверьте вход в ChatGPT на узле")
+	}
+	return chatgpt.New(chatgpt.Config{Auth: r.chatgptAuth, RequiredBinding: binding, Stream: stream})
 }
 
 // WithQwenAuth supplies the tokens of the Qwen sign-in ("auth": "qwen"); the

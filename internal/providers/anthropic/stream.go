@@ -21,10 +21,27 @@ import (
 // usage, onUsage receives the exact token counts. onUsage may be nil. The
 // request streams, so a buffered answer is folded by completeOnce.
 func (c *Client) ChatStreamUsage(ctx context.Context, model string, messages []core.Message, tools []core.ToolSpec, onEvent func(core.StreamEvent) error, onUsage func(openai.Usage)) error {
+	return c.Generate(ctx, model, messages, tools, openai.Sampling{}, onEvent, onUsage)
+}
+
+// Generate applies a caller's output ceiling, including any thinking budget.
+func (c *Client) Generate(ctx context.Context, model string, messages []core.Message, tools []core.ToolSpec, sampling openai.Sampling, onEvent func(core.StreamEvent) error, onUsage func(openai.Usage)) error {
 	if onEvent == nil {
 		return errors.New("anthropic: ChatStream requires an event callback")
 	}
 	body := buildRequest(model, messages, tools, true, core.Reasoning(ctx))
+	for _, ceiling := range []int{sampling.MaxTokens, sampling.MaxCompletionTokens} {
+		if ceiling > 0 && ceiling < body.MaxTokens {
+			body.MaxTokens = ceiling
+		}
+	}
+	if body.Thinking != nil && body.Thinking.BudgetTokens >= body.MaxTokens {
+		if body.MaxTokens <= 1024 {
+			body.Thinking = nil
+		} else {
+			body.Thinking.BudgetTokens = body.MaxTokens - 1
+		}
+	}
 	ctx, onEvent, stop := core.GuardProvider(ctx, onEvent)
 	defer stop()
 	resp, err := c.do(ctx, http.MethodPost, "/v1/messages", body, c.stream)

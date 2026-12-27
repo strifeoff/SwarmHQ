@@ -289,6 +289,37 @@
               <button type="button" class="ghost" id="net-discover">Найти локальные модели</button>
               <div class="muted" id="net-found"></div>
               <div id="net-shares"></div>
+              <section id="net-cloud" aria-labelledby="net-cloud-title">
+                <div class="net-info">
+                  <strong id="net-cloud-title">Облачные модели</strong>
+                  <span class="muted" id="net-cloud-count"></span>
+                </div>
+                <p class="set-help">Запросы оплачивает владелец API-ключа. Клиенту доступны только выбранные модели. Запрос и вложения получит также облачный провайдер.</p>
+                <p class="muted set-help">Укажите ID из команды выдачи клиентского ключа, например pc2. Лимит на каждую пару «клиент и модель» включает вход и выход за календарный месяц по UTC. Ноль означает без ограничений.</p>
+                <div class="muted" id="net-cloud-notes"></div>
+                <input type="search" id="net-cloud-search" placeholder="Поиск по провайдеру или модели" aria-label="Поиск облачных моделей">
+                <div id="net-cloud-list"></div>
+                <section id="net-personal" aria-labelledby="net-personal-title">
+                  <strong id="net-personal-title">Личный ChatGPT · второй ПК</strong>
+                  <p class="set-help">Вход остаётся на этом ПК. Запросы используют лимиты вашей подписки. Текст и вложения видят Gateway, этот узел и ChatGPT.</p>
+                  <div class="net-warning" id="net-personal-note" role="status"></div>
+                  <label class="net-check"><input id="net-personal-on" type="checkbox"> Разрешить доступ с моего второго ПК</label>
+                  <div id="net-personal-settings" hidden>
+                    <label class="field"><span class="field-label">ID клиента второго ПК</span>
+                      <input id="net-personal-id" type="text" autocomplete="off" placeholder="pc2" spellcheck="false">
+                    </label>
+                    <p class="muted set-help">Укажите один ID. Доступ получит любой, у кого есть ключ этого клиента. Храните ключ только на своём устройстве.</p>
+                    <div id="net-personal-list"></div>
+                  </div>
+                </section>
+                <div class="net-cloud-actions">
+                  <button type="button" id="net-cloud-apply" disabled>Применить доступ</button>
+                  <button type="button" id="net-cloud-reset" class="ghost" disabled>Отменить правки</button>
+                  <span id="net-cloud-note" role="status"></span>
+                </div>
+                <h3 id="net-usage-title">Расход клиентов</h3>
+                <div id="net-usage"></div>
+              </section>
               <div id="net-metrics" class="muted"></div>
             </div>
             <div id="net-client" class="hidden">

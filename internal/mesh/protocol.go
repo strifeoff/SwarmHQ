@@ -40,6 +40,7 @@ func ID() string {
 }
 
 type Model struct {
+	Cloud       bool    `json:"cloud,omitempty"`
 	ID          string  `json:"id"` // provider/model, local to the node
 	Specialty   string  `json:"specialty,omitempty"`
 	Context     int     `json:"context,omitempty"`
@@ -83,17 +84,26 @@ func (n Node) Validate() error {
 }
 
 type Hello struct {
-	Session string   `json:"session"`
-	Node    Node     `json:"node"`
-	Running []string `json:"running"`
+	// Kept outside Node.Models so legacy gateways cannot publish restricted
+	// models as group-wide offers. The ACL never enters a client catalog.
+	Cloud   []CloudOffer `json:"cloud,omitempty"`
+	Session string       `json:"session"`
+	Node    Node         `json:"node"`
+	Running []string     `json:"running"`
+}
+type CloudOffer struct {
+	Model   Model    `json:"model"`
+	Clients []string `json:"clients"`
 }
 type Ack struct {
-	ID     string   `json:"id"`
-	Cancel []string `json:"cancel,omitempty"`
+	CloudAccess bool     `json:"cloudAccess,omitempty"`
+	ID          string   `json:"id"`
+	Cancel      []string `json:"cancel,omitempty"`
 }
 type Work struct {
-	ID      string  `json:"id"`
-	Request Request `json:"request"`
+	ClientID string  `json:"clientId,omitempty"`
+	ID       string  `json:"id"`
+	Request  Request `json:"request"`
 }
 type Packet struct {
 	Seq    int                `json:"seq"`
