@@ -25,10 +25,8 @@ func credential(ctx context.Context, login bool) (string, error) {
 	}
 	defer os.Remove(dir)
 	if login {
-		cmd := command(ctx, dir, "credential-manager", "github", "login", "--browser")
-		cmd.Env = append(cmd.Env, "GCM_INTERACTIVE=always")
-		if cmd.Run() != nil {
-			return "", errors.New("Вход не завершён. Проверьте Git Credential Manager или подключите GitHub CLI через gh auth login и gh auth setup-git")
+		if err := browserLogin(ctx, dir); err != nil {
+			return "", err
 		}
 	}
 	cmd := command(ctx, dir, "-c", "credential.interactive=false", "credential", "fill")
@@ -43,6 +41,9 @@ func credential(ctx context.Context, login bool) (string, error) {
 				return strings.TrimSpace(token), nil
 			}
 		}
+	}
+	if login {
+		return "", errors.New("Браузерный вход завершён, но Git не получил доступ к github.com. Для GitHub CLI выполните gh auth setup-git --hostname github.com, для Git Credential Manager — git credential-manager configure")
 	}
 	return "", errors.New("В Git нет активного входа для github.com. Войдите через браузер или настройте помощник Git для HTTPS")
 }

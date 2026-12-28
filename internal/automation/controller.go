@@ -14,6 +14,7 @@ import (
 	"agentum/internal/core"
 	"agentum/internal/devloop"
 	"agentum/internal/foundation"
+	"agentum/internal/mesh"
 	"github.com/google/uuid"
 )
 
@@ -187,6 +188,7 @@ func (c *Controller) View(ctx context.Context, withCatalog bool) (View, error) {
 		for i := range j.Tasks {
 			t := &j.Tasks[i]
 			t.Changes = nil
+			t.PendingWrites = nil
 			t.Attempts = slices.Clone(t.Attempts)
 			for k := range t.Attempts {
 				t.Attempts[k].Rejected = ""
@@ -367,7 +369,7 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 	case "agent", "start", "schedule", "trigger", "edit":
 		cat = c.runtime.Catalog(ctx)
 	case "resume", "answer", "approve", "sync_reasoning", "develop":
-		if local, ok := c.runtime.(interface{ LocalCatalog(context.Context) Catalog }); ok {
+		if local, ok := c.runtime.(interface{ LocalCatalog(context.Context) Catalog }); ok && !(r.Action == "develop" && r.ClientTools) {
 			cat = local.LocalCatalog(ctx)
 		} else {
 			cat = c.runtime.Catalog(ctx)
@@ -477,6 +479,15 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 		}
 		if existing.Version != r.Version || existing.terminal() {
 			return "", conflict
+		}
+		if r.Action == "develop" && r.ClientTools {
+			for _, agent := range existing.Team {
+				if _, _, cli := mesh.ClaudeTarget(agent.Model); cli {
+					if placement, found := cat.find(agent.Model); !found || !placement.Tools {
+						return "", agent.problem(denied, "проверьте доступность Claude Code и включите «Вызовы функций» у модели на узле")
+					}
+				}
+			}
 		}
 		j = clone(existing)
 		if r.Action == "develop" || r.Action == "resume" || r.Action == "approve" && j.State == "waiting_plan" {
@@ -637,7 +648,7 @@ func (c *Controller) control(j *Job, r Request) error {
 			// A previous static review cannot substitute for a real run.
 			trimVerification(j)
 		}
-		j.Development = &Development{Blender: r.Blender}
+		j.Development = &Development{Blender: r.Blender, ClientTools: r.ClientTools && !r.Blender && j.State == "waiting_plan"}
 		j.State = "running"
 		j.Stage = "development"
 		j.Reason = ""
@@ -678,6 +689,9 @@ func (c *Controller) control(j *Job, r Request) error {
 		if r.Reviewer != "" {
 			j.Reviewer = r.Reviewer
 			j.task("review").Agent = r.Reviewer
+		}
+		if j.reusePlan() {
+			return nil
 		}
 		for i := range j.Tasks {
 			t := &j.Tasks[i]

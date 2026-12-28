@@ -53,6 +53,28 @@ func (r *runner) noTests(output string) bool {
 	}
 	return zeroTests.MatchString(output)
 }
+func (r *runner) npm(args ...string) bool {
+	label := "npm " + strings.Join(args, " ")
+	invoke := func(program string, argv ...string) bool {
+		if args[0] == "start" {
+			return r.launch(label, program, argv...)
+		}
+		return r.command(label, 6*time.Minute, program, argv...)
+	}
+	if runtime.GOOS == "windows" {
+		node, err := exec.LookPath("node.exe")
+		if err != nil {
+			return r.fail(label, "Не найден Node.js в PATH.", true)
+		}
+		cli := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
+		if _, err = os.Stat(cli); err != nil {
+			return r.fail(label, "Не найден npm рядом с Node.js.", true)
+		}
+		return invoke(node, append([]string{cli}, args...)...)
+	}
+	return invoke("npm", args...)
+}
+
 func (r *runner) node() bool {
 	var pkg struct {
 		Scripts map[string]string `json:"scripts"`
@@ -61,27 +83,7 @@ func (r *runner) node() bool {
 	if err != nil || json.Unmarshal(body, &pkg) != nil {
 		return r.fail("package.json", "Невалидный package.json", false)
 	}
-	npm := func(args ...string) bool {
-		label := "npm " + strings.Join(args, " ")
-		invoke := func(program string, argv ...string) bool {
-			if args[0] == "start" {
-				return r.launch(label, program, argv...)
-			}
-			return r.command(label, 6*time.Minute, program, argv...)
-		}
-		if runtime.GOOS == "windows" {
-			node, err := exec.LookPath("node.exe")
-			if err != nil {
-				return r.fail(label, "Не найден Node.js в PATH.", true)
-			}
-			cli := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
-			if _, err = os.Stat(cli); err != nil {
-				return r.fail(label, "Не найден npm рядом с Node.js.", true)
-			}
-			return invoke(node, append([]string{cli}, args...)...)
-		}
-		return invoke("npm", args...)
-	}
+	npm := r.npm
 	install := "install"
 	if r.exists("package-lock.json") {
 		install = "ci"

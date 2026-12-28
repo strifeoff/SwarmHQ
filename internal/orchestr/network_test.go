@@ -14,6 +14,32 @@ import (
 
 type testCatalog struct{ rules Routing }
 
+type toolCatalog struct{ testCatalog }
+
+func (toolCatalog) Nodes(context.Context) ([]mesh.Node, error) {
+	return []mesh.Node{{ID: "pc1", Models: []mesh.Model{{ID: "ClaudeCode/sonnet", Tools: true}}}}, nil
+}
+
+func TestPersonalCLIChatRoutingTools(t *testing.T) {
+	s := &Slot{role: OrchestratorRole, proj: &Project{network: &testCatalog{Routing{Enabled: true}}}}
+	messages := []core.Message{{Role: "system", Content: "chat"}}
+	tools := []core.ToolSpec{{}}
+	tools[0].Function.Name = "list_nodes"
+	out, offered := s.routeRequest(t.Context(), "Network/pc1/ClaudeCode/sonnet", messages, tools)
+	if len(offered) != 0 || len(out) != 1 || out[0].Content != "chat" {
+		t.Fatal("CLI received routing instructions or tools")
+	}
+	s.proj.network = &toolCatalog{testCatalog{Routing{Enabled: true}}}
+	out, offered = s.routeRequest(t.Context(), "Network/pc1/ClaudeCode/sonnet", messages, tools)
+	if len(offered) != 1 || !strings.Contains(out[0].Content, "list_nodes") {
+		t.Fatal("enabled CLI missing routing tools")
+	}
+	out, offered = s.routeRequest(t.Context(), "Network/pc1/ChatGPT/m", messages, tools)
+	if len(offered) != 1 || !strings.Contains(out[0].Content, "list_nodes") {
+		t.Fatal("routing lost on other models")
+	}
+}
+
 func (n *testCatalog) Rules() Routing                           { return n.rules }
 func (*testCatalog) Nodes(context.Context) ([]mesh.Node, error) { return nil, nil }
 func (*testCatalog) LocalModels() []string                      { return []string{"local/m"} }

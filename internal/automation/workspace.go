@@ -25,6 +25,9 @@ import (
 // Only explicitly selected regular files enter a prompt. No traversal through
 // links, SCM metadata, configuration secrets, devices or generated directories.
 func safeName(p string) bool {
+	if p == ".gitignore" {
+		return true
+	}
 	if len(p) > 200 || !fs.ValidPath(p) || !filepath.IsLocal(p) || strings.ContainsAny(p, "\\:\x00\r\n") || strings.Contains(p, "..") {
 		return false
 	}
@@ -41,7 +44,7 @@ func safeName(p string) bool {
 		}
 	}
 	switch strings.ToLower(path.Ext(p)) {
-	case ".go", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".md", ".txt", ".py", ".rs", ".json", ".toml", ".sql", ".java", ".cs", ".vue", ".yaml", ".yml", ".mod", ".sum":
+	case ".go", ".js", ".mjs", ".cjs", ".mts", ".cts", ".ts", ".tsx", ".jsx", ".html", ".css", ".md", ".txt", ".py", ".rs", ".json", ".toml", ".sql", ".java", ".cs", ".vue", ".yaml", ".yml", ".mod", ".sum":
 		return true
 	}
 	return p == "VERSION"
@@ -116,17 +119,20 @@ func sourceMatches(dir string, j Job) bool {
 	return true
 }
 func verifyFile(p, s string) error {
-	if !safeName(p) || len(s) > 64<<10 || strings.TrimSpace(s) == "" || !utf8.ValidString(s) {
-		return invalid
+	if !safeName(p) {
+		return badAnswer("Запрещён путь или тип файла %q", excerpt(p, 200))
+	}
+	if len(s) > 64<<10 || strings.TrimSpace(s) == "" || !utf8.ValidString(s) {
+		return badAnswer("Файл %q должен содержать непустой текст UTF-8 до 64 КиБ. Получено %d байт", p, len(s))
 	}
 	switch strings.ToLower(path.Ext(p)) {
 	case ".go":
 		if _, err := parser.ParseFile(token.NewFileSet(), p, s, parser.AllErrors); err != nil {
-			return invalid
+			return badAnswer("Синтаксическая ошибка Go в %q", p)
 		}
 	case ".json":
 		if !json.Valid([]byte(s)) {
-			return invalid
+			return badAnswer("Некорректный JSON внутри файла %q", p)
 		}
 	}
 	return nil
@@ -144,22 +150,25 @@ func checkChanges(j Job, updates []Change) error {
 	owners := map[string]bool{}
 	for _, f := range append(changes(j), updates...) {
 		key := strings.ToLower(f.Path)
-		if owners[key] || verifyFile(f.Path, f.Content) != nil {
-			return invalid
+		if owners[key] {
+			return badAnswer("Файл %q указан повторно", f.Path)
+		}
+		if err := verifyFile(f.Path, f.Content); err != nil {
+			return err
 		}
 		for _, s := range j.Sources {
 			if strings.EqualFold(s.Path, f.Path) && s.Path != f.Path {
-				return invalid
+				return badAnswer("Регистр пути %q отличается от исходного %q", f.Path, s.Path)
 			}
 		}
 		for parent := path.Dir(key); parent != "."; parent = path.Dir(parent) {
 			if owners[parent] {
-				return invalid
+				return badAnswer("Файл %q мешает создать %q", parent, f.Path)
 			}
 		}
 		for old := range owners {
 			if strings.HasPrefix(old, key+"/") {
-				return invalid
+				return badAnswer("Путь %q уже используется как каталог", f.Path)
 			}
 		}
 		owners[key] = true

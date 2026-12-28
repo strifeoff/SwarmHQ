@@ -57,22 +57,24 @@ type saved struct {
 	Bindings map[string]string `json:"bindings"`
 }
 type State struct {
-	PersonalModels []mesh.Model `json:"personalModels,omitempty"`
-	PersonalNote   string       `json:"personalNote,omitempty"`
-	CloudModels    []mesh.Model `json:"cloudModels,omitempty"`
-	CloudNotes     []string     `json:"cloudNotes,omitempty"`
-	CloudUsage     []CloudUsage `json:"cloudUsage,omitempty"`
-	Month          string       `json:"month"`
-	Config         Config       `json:"config"`
-	HasClient      bool         `json:"hasClient"`
-	HasNode        bool         `json:"hasNode"`
-	Status         string       `json:"status"`
-	Error          string       `json:"error,omitempty"`
-	Self           mesh.Node    `json:"self"`
-	Nodes          []mesh.Node  `json:"nodes"`
-	ClientError    string       `json:"clientError,omitempty"`
+	ClaudeInstalled bool         `json:"claudeInstalled,omitempty"`
+	PersonalModels  []mesh.Model `json:"personalModels,omitempty"`
+	PersonalNote    string       `json:"personalNote,omitempty"`
+	CloudModels     []mesh.Model `json:"cloudModels,omitempty"`
+	CloudNotes      []string     `json:"cloudNotes,omitempty"`
+	CloudUsage      []CloudUsage `json:"cloudUsage,omitempty"`
+	Month           string       `json:"month"`
+	Config          Config       `json:"config"`
+	HasClient       bool         `json:"hasClient"`
+	HasNode         bool         `json:"hasNode"`
+	Status          string       `json:"status"`
+	Error           string       `json:"error,omitempty"`
+	Self            mesh.Node    `json:"self"`
+	Nodes           []mesh.Node  `json:"nodes"`
+	ClientError     string       `json:"clientError,omitempty"`
 }
 type Manager struct {
+	claude         *claudeCLI
 	cloudTransport http.RoundTripper
 	*providers.Registry
 	file               string
@@ -93,6 +95,7 @@ type Manager struct {
 
 func New(dir string, s *resolver.Settings, r *providers.Registry, key func(string) string) *Manager {
 	m := &Manager{file: filepath.Join(dir, "network.json"), settings: s, Registry: r, key: key}
+	m.claude = findClaude()
 	hostname, _ := os.Hostname()
 	m.conf.Config = Config{Mode: "local", URL: DefaultGateway, Device: hostname, Limit: 1, LocalFirst: true, Routing: orchestr.Routing{AutoNode: true, AutoModel: true, Parallel: true, Max: 4, Reassign: true, Preference: "баланс"}}
 	m.status = "Локальный режим"
@@ -395,6 +398,12 @@ func (m *Manager) View(ctx context.Context) State {
 	state.Config.NodeKey = ""
 	state.CloudModels, state.CloudNotes = m.cloudModels()
 	state.PersonalModels, state.PersonalNote = m.personalModels()
+	state.ClaudeInstalled = m.claude != nil
+	if state.ClaudeInstalled {
+		for _, model := range claudeAliases {
+			state.PersonalModels = append(state.PersonalModels, mesh.Model{ID: claudePrefix + model, Cloud: true, Tools: true})
+		}
+	}
 	state.Month = monthUTC()
 	if rows, err := m.readUsage(state.Month); err == nil {
 		state.CloudUsage = rows

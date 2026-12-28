@@ -19,7 +19,10 @@ var memoryStatus = kernel.NewProc("GlobalMemoryStatusEx")
 var times = kernel.NewProc("GetSystemTimes")
 var lastIdle, lastTotal uint64
 
-func init() { measure = windowsResources }
+func init() {
+	measure = windowsResources
+	prepareCLI = func(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }
+}
 func windowsResources(ctx context.Context, r *mesh.Resources) {
 	var mem struct {
 		Length, Load                                                     uint32

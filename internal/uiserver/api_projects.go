@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"agentum/internal/agentlog"
@@ -84,6 +85,8 @@ func normalizeProjectPath(path string) (string, error) {
 // list, and saved, but the run keeps working in its current folder until the
 // user selects the new one.
 func (s *Server) handleAddProject(w http.ResponseWriter, r *http.Request) {
+	s.repoMu.Lock()
+	defer s.repoMu.Unlock()
 	if s.projects == "" {
 		writeError(w, http.StatusConflict, "папки задаёт спецификация проекта: список только для чтения")
 		return
@@ -118,6 +121,8 @@ func (s *Server) handleAddProject(w http.ResponseWriter, r *http.Request) {
 // the path is empty — and restarts the run in it, because the workspace is
 // fixed at the start. The switch is recorded in the journal before the restart.
 func (s *Server) handleSelectProject(w http.ResponseWriter, r *http.Request) {
+	s.repoMu.Lock()
+	defer s.repoMu.Unlock()
 	if s.projects == "" {
 		writeError(w, http.StatusConflict, "папки задаёт спецификация проекта: переключение недоступно")
 		return
@@ -156,6 +161,53 @@ func (s *Server) handleSelectProject(w http.ResponseWriter, r *http.Request) {
 		s.restartSoon(s.contour)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"note": note})
+}
+
+// Forget only the exact saved entry. No access to the folder itself is needed,
+// so the user can also remove moved projects and disconnected drives.
+func (s *Server) handleRemoveProject(w http.ResponseWriter, r *http.Request) {
+	if s.projects == "" {
+		writeError(w, 409, "Список проектов доступен только для чтения")
+		return
+	}
+	var req projectRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	s.repoMu.Lock()
+	defer s.repoMu.Unlock()
+	doc, err := projects.Load(s.projects, s.workspace)
+	if err != nil {
+		writeError(w, 500, "Не удалось прочитать список проектов")
+		return
+	}
+	i := slices.Index(doc.Projects, req.Path)
+	if req.Path == "" || i < 0 {
+		writeError(w, 404, "Папка отсутствует в списке проектов")
+		return
+	}
+	active := doc.Current == req.Path
+	if active {
+		for _, role := range s.project.Roles() {
+			if slot, ok := s.project.Slot(role); ok && slot.RunningTask() != "" {
+				writeError(w, 409, "Сначала дождитесь завершения работы ролей")
+				return
+			}
+		}
+		doc.SetCurrent("")
+	}
+	doc.Projects = slices.Delete(doc.Projects, i, i+1)
+	if err = projects.Save(s.projects, doc); err != nil {
+		writeError(w, 500, "Не удалось сохранить список проектов")
+		return
+	}
+	if active {
+		s.journal.Record(confirmSlot, agentlog.KindProjectSwitch, map[string]string{"project": ""})
+		if s.restart != nil {
+			s.restartSoon(s.contour)
+		}
+	}
+	writeJSON(w, 200, map[string]bool{"restart": active && s.restart != nil, "manual": active && s.restart == nil})
 }
 
 // handlePickFolder opens the system folder chooser and returns the chosen

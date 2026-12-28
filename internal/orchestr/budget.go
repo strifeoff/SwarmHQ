@@ -55,11 +55,10 @@ func (b *budgeted) ChatStream(ctx context.Context, _ string, messages []core.Mes
 	// the gate for the fallback, so switching to a forbidden model is refused
 	// too, with a policy_denied event naming the slot.
 	target, child := s.requestTarget()
-	messages = s.routingMessages(messages)
-	tools = s.toolsFor(target, tools)
 	if err := s.proj.checkTarget(s.role, target, child); err != nil {
 		return err
 	}
+	messages, tools = s.routeRequest(ctx, target, messages, tools)
 	ctx = policy.WithFallbackCheck(ctx, func(info policy.ProviderInfo) error {
 		if err := s.proj.checkPolicy(s.role, info); err != nil {
 			return err

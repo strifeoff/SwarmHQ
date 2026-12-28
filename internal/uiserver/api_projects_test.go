@@ -42,6 +42,43 @@ func TestProjectsGetEmpty(t *testing.T) {
 	}
 }
 
+func TestForgetProject(t *testing.T) {
+	f, dir := projectsFixture(t)
+	for _, active := range []bool{false, true} {
+		folder := filepath.Join(dir, "тест")
+		if err := os.MkdirAll(folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(folder, "keep.txt")
+		if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		q := map[string]string{"path": folder}
+		if code, _ := f.post(t, "/api/projects", q); code != 200 {
+			t.Fatal(code)
+		}
+		if active {
+			if code, _ := f.post(t, "/api/projects/select", q); code != 200 {
+				t.Fatal(code)
+			}
+		}
+		if code, _ := f.post(t, "/api/projects/remove", q); code != 200 {
+			t.Fatal(code)
+		}
+		if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+			t.Fatal("project files changed")
+		}
+		if code, _ := f.post(t, "/api/projects/remove", q); code != 404 {
+			t.Fatal(code)
+		}
+		_, raw := f.get(t, "/api/projects")
+		var got projectsResponse
+		if json.Unmarshal([]byte(raw), &got) != nil || got.Current != "" || len(got.Projects) != 0 {
+			t.Fatal(raw)
+		}
+	}
+}
+
 // TestProjectsAddAndSelect grants a folder, checks it lands in the list and
 // the file, and that selecting it restarts the run in that folder.
 func TestProjectsAddAndSelect(t *testing.T) {

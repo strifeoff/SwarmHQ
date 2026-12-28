@@ -25,6 +25,9 @@ func (s *Server) handleRepo(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		timeout = 3 * time.Minute
 	}
+	if q.Action == "login" {
+		timeout = 10 * time.Minute
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 

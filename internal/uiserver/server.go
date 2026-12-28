@@ -348,6 +348,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/projects", s.handleGetProjects)
 	mux.HandleFunc("POST /api/projects", s.handleAddProject)
 	mux.HandleFunc("POST /api/projects/select", s.handleSelectProject)
+	mux.HandleFunc("POST /api/projects/remove", s.handleRemoveProject)
 	mux.HandleFunc("POST /api/pick-folder", s.handlePickFolder)
 	mux.HandleFunc("GET /api/tools", s.handleTools)
 	mux.HandleFunc("GET /api/providers", s.handleGetProviders)

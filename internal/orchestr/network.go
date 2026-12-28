@@ -234,6 +234,23 @@ func (p *Project) checkTarget(role, ref string, child *policy.DataPolicy) error 
 	return nil
 }
 
+func (s *Slot) routeRequest(ctx context.Context, target string, messages []core.Message, tools []core.ToolSpec) ([]core.Message, []core.ToolSpec) {
+	tools = s.toolsFor(target, tools)
+	if node, model, cli := mesh.ClaudeTarget(target); cli {
+		// Respect existing text-only shares even when the role has automatic tools.
+		if len(tools) == 0 || s.proj.network == nil {
+			return messages, nil
+		}
+		nodes, err := s.proj.network.Nodes(ctx)
+		if err != nil || !slices.ContainsFunc(nodes, func(n mesh.Node) bool {
+			return n.ID == node && slices.ContainsFunc(n.Models, func(m mesh.Model) bool { return m.ID == model && m.Tools })
+		}) {
+			return messages, nil
+		}
+	}
+	return s.routingMessages(messages), tools
+}
+
 // A remote model may never acquire tools that were not offered in this request.
 func (s *Slot) toolsFor(target string, tools []core.ToolSpec) []core.ToolSpec {
 	if s.proj.network == nil {

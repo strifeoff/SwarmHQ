@@ -31,6 +31,15 @@ const (
 	Lifetime = 10 * time.Minute
 )
 
+// ClaudeCodePrefix identifies the personal CLI on the remote node.
+const ClaudeCodePrefix = "ClaudeCode/"
+
+func ClaudeTarget(ref string) (node, model string, ok bool) {
+	id, remote := strings.CutPrefix(ref, Prefix)
+	node, model, split := strings.Cut(id, "/")
+	return node, model, remote && split && strings.HasPrefix(model, ClaudeCodePrefix)
+}
+
 var Identifier = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
 
 func ID() string {

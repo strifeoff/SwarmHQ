@@ -85,7 +85,37 @@ func TestCloudBrowser(t *testing.T) {
 	poll := func(expr string) chromedp.Action[chromedp.Void] {
 		return chromedp.Poll[chromedp.Void]("(" + expr + ") ? {} : false")
 	}
-	step("settings", chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#settings-open")), chromedp.Click(css("#settings-open")), chromedp.WaitVisible(css("#tab-network")), chromedp.Click(css("#tab-network")), chromedp.WaitVisible(css("#net-cloud-search")))
+	folder := filepath.Join(dir, "project-demo")
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	step("open", chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#projects .add")))
+	step("add folder", chromedp.Click(css("#projects .add")), chromedp.WaitVisible(css("#project-path")), chromedp.SendKeys(css("#project-path"), folder), chromedp.Click(css("#project-add-confirm")), chromedp.WaitVisible(css(".project-forget[aria-label$='project-demo']")))
+	step("forget folder", chromedp.Click(css(".project-forget[aria-label$='project-demo']")), chromedp.WaitVisible(css("#confirm-yes")), chromedp.Click(css("#confirm-yes")), poll("!document.querySelector(\".project-forget[aria-label$='project-demo']\")"))
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatal("missing folder", err)
+	}
+	step("separate tool and answer", chromedp.Evaluate[chromedp.Void](`(() => {
+	  const msg = {text:'',textNode:document.createTextNode('')};
+	  applyFrame(msg,{event:'tool',payload:{name:'list_models'}});
+	  applyFrame(msg,{event:'tool',payload:{name:'list_nodes'}});
+	  applyFrame(msg,{event:'delta',payload:{text:'Answer'}});
+	  applyFrame(msg,{event:'delta',payload:{text:'!'}});
+	  if(!msg.text.endsWith('list_nodes\nAnswer!'))throw Error('tool separator');return {};
+	})()`))
+	step("settings", chromedp.WaitVisible(css("#settings-open")), chromedp.Click(css("#settings-open")), chromedp.WaitVisible(css("#tab-network")), chromedp.Click(css("#tab-network")), chromedp.WaitVisible(css("#net-cloud-search")))
+	step("Claude client tools", chromedp.WaitReady(css("#net-cloud-list .net-share")), chromedp.Evaluate[chromedp.Void](`(() => {
+	  const saved=cloudView;
+	  drawCloud({...saved,claudeInstalled:true,personalModels:[{id:'ClaudeCode/sonnet',tools:true,cloud:true}]});
+	  const box=document.querySelector('#net-personal-list .net-share');
+	  box.querySelector('input').click();
+	  const [tools,vision]=box.querySelectorAll('.net-grid input[type=checkbox]');
+	  const ok=tools.checked&&!tools.disabled&&vision.disabled&&!vision.checked&&box.readShare().tools;
+	  tools.click();
+	  const disabled=!box.readShare().tools;
+	  drawCloud(saved);
+	  if(!ok||!disabled)throw Error('Claude tools toggle');return {};
+	})()`))
 	step("search", chromedp.SendKeys(css("#net-cloud-search"), "demo-492"), poll("document.querySelectorAll('#net-cloud-list .net-share:not([hidden])').length===1"))
 	step("grant", chromedp.Click(css("#net-cloud-list .net-share:not([hidden]) input[type=checkbox]")), chromedp.WaitVisible(css(".net-grant input[type=text]")), chromedp.SendKeys(css(".net-grant input[type=text]"), "pc2"), chromedp.Sleep(800*time.Millisecond))
 	check := func(want bool) {

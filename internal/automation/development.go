@@ -17,9 +17,10 @@ const maxRepairs = 4
 // Created only after the local user approves this exact job and version.
 // Never part of Spec (which can also come from a scheduled operator).
 type Development struct {
-	Blender bool `json:",omitempty"`
-	Runs    []Trial
-	Repairs int
+	ClientTools bool `json:",omitempty"`
+	Blender     bool `json:",omitempty"`
+	Runs        []Trial
+	Repairs     int
 }
 type Trial struct {
 	Task, Directory string

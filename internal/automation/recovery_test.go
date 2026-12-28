@@ -36,6 +36,52 @@ func TestStrictRecovery(t *testing.T) {
 	}
 }
 
+func TestNodeProjectPlan(t *testing.T) {
+	files := []string{"package.json", "scripts/build.mjs", "scripts/serve.cjs", "tests/engine.test.cjs", "tests/browser.spec.cjs", "playwright.config.cjs", "README.md", ".gitignore"}
+	a := Assignment{ID: "tests-tooling", Agent: "chat-3", Prompt: "test", Criteria: "build", Files: files, Depends: []string{}}
+	j := Job{Spec: Spec{Mode: Developer, Team: []string{a.Agent}}, Team: map[string]Agent{a.Agent: {ID: a.Agent}}}
+	p := Plan{Summary: "test", Tasks: []Assignment{a}}
+	old := j
+	old.State = "paused"
+	old.Tasks = []Task{{Kind: "plan", State: "interrupted", Attempts: []Attempt{{Reason: "invalid_output", Rejected: payload(p)}, {Reason: "interrupted"}}}}
+	if err := (&Controller{}).control(&old, Request{Action: "resume"}); err != nil || old.State != "waiting_plan" || len(old.Tasks) != 2 || old.Tasks[0].State != "done" {
+		t.Fatal("could not restore previously rejected plan", err)
+	}
+	task := Task{Kind: "plan", Assignment: Assignment{Agent: a.Agent}}
+	if err := validateAnswer(&j, &task, payload(p)); err != nil {
+		t.Fatal(err)
+	}
+	if len(j.Tasks) != 1 || j.State != "waiting_plan" {
+		t.Fatal(j.State)
+	}
+	for _, name := range files {
+		if err := verifyFile(name, "{}"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{".env", ".git/config", ".github/workflows/ci.yml", "../escape.cjs", "node_modules/demo.mjs", ".gitignore/escape.js", "src/.gitignore"} {
+		if safeName(name) {
+			t.Fatal(name)
+		}
+	}
+	p.Tasks[0].Files = []string{"dist/app.js"}
+	raw := payload(p)
+	err := validateAnswer(&j, &task, raw)
+	if err == nil {
+		t.Fatal("unsafe plan")
+	}
+	task.Attempts = []Attempt{{Agent: a.Agent, Reason: "invalid_output"}}
+	task.reject(raw, err)
+	if !task.pendingFormat() || !strings.Contains(task.Attempts[0].Diagnostic, "dist/app.js") {
+		t.Fatal(task.Attempts)
+	}
+	task.Attempts = append(task.Attempts, Attempt{Agent: a.Agent, Reason: "invalid_output", FormatOnly: true})
+	task.reject(raw, err)
+	if task.pendingFormat() {
+		t.Fatal("repeated correction")
+	}
+}
+
 func TestReviewFormatting(t *testing.T) {
 	var calls atomic.Int32
 	f := setup(t, simulation{func(ctx context.Context, in Call) (string, error) {

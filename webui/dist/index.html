@@ -41,6 +41,7 @@
         GitHub
       </button>
     </div>
+    <div id="project-feedback" role="status"></div>
     <div id="roles" class="role-strip" aria-label="Роли"></div>
     <div id="run-dock" hidden aria-label="Текущие задачи"></div>
     <div id="messages" class="messages" aria-live="polite"></div>
@@ -151,7 +152,7 @@
       <section id="repo-github" class="repo-page hidden">
         <div class="repo-block">
           <div class="repo-actions"><strong id="repo-account">Аккаунт GitHub</strong><button id="repo-connect">Использовать вход Git</button><button id="repo-login">Войти в браузере</button></div>
-          <p class="muted">Авторизация через Git Credential Manager. Доступ используется на этом ПК. Для работы с файлами и коммитами вход не нужен.</p>
+          <p class="muted">Вход через Git Credential Manager. На Mac также поддерживается GitHub CLI (gh). Для подключения аккаунта выбирать папку не нужно.</p>
           <div class="repo-actions"><select id="repo-remotes" aria-label="Репозитории аккаунта" class="hidden"></select></div>
           <div class="repo-actions"><input id="repo-name" placeholder="владелец/репозиторий или URL GitHub" aria-label="Репозиторий GitHub" spellcheck="false">
             <button id="repo-clone">Клонировать…</button><button id="repo-link">Подключить origin</button><button id="repo-private">Создать приватный</button>
@@ -300,9 +301,11 @@
                 <input type="search" id="net-cloud-search" placeholder="Поиск по провайдеру или модели" aria-label="Поиск облачных моделей">
                 <div id="net-cloud-list"></div>
                 <section id="net-personal" aria-labelledby="net-personal-title">
-                  <strong id="net-personal-title">Личный ChatGPT · второй ПК</strong>
-                  <p class="set-help">Вход остаётся на этом ПК. Запросы используют лимиты вашей подписки. Текст и вложения видят Gateway, этот узел и ChatGPT.</p>
+                  <strong id="net-personal-title">Личные подписки · ChatGPT и Claude Code</strong>
+                  <p class="set-help">Вход остаётся на этом ПК. Запросы используют лимиты вашей подписки. Текст и вложения видят Gateway, этот узел и выбранный провайдер.</p>
                   <div class="net-warning" id="net-personal-note" role="status"></div>
+                  <p class="set-help" id="net-claude-note"></p>
+                  <p class="set-help muted">Для DeepSeek нужен отдельный API-ключ с platform.deepseek.com. Добавьте его в «Провайдеры → DeepSeek», затем выберите модели в разделе выше. API оплачивается отдельно.</p>
                   <label class="net-check"><input id="net-personal-on" type="checkbox"> Разрешить доступ с моего второго ПК</label>
                   <div id="net-personal-settings" hidden>
                     <label class="field"><span class="field-label">ID клиента второго ПК</span>

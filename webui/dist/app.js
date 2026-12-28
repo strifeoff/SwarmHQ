@@ -940,7 +940,23 @@ function renderProjects(view) {
     card.appendChild(node("span", "role-card-title", "📁 " + p.name));
     card.appendChild(node("span", "role-card-model muted", active ? "активна" : shortPath(p.path)));
     if (!active) card.addEventListener("click", () => selectProject(p.path, card));
-    strip.appendChild(card);
+    const wrap = node("div", "project-entry");
+    const remove = node("button", "project-forget", "×");
+    remove.type = "button";
+    remove.title = "Убрать из списка проектов";
+    remove.setAttribute("aria-label", "Убрать из списка " + p.name);
+    remove.onclick = async () => {
+      el("project-feedback").textContent = "";
+      const notice = active ? "\n\nAgentum перезапустится в чате без папки. Поставьте текущие задачи на паузу перед переключением." : "";
+      if (!await confirmDialog(p.path + "\n\nФайлы на диске сохранятся. Папку можно добавить снова." + notice, "Убрать папку из списка?")) return;
+      try {
+        const result = await api("/api/projects/remove", {method:"POST",body:{path:p.path}});
+        if (!result.restart) await refresh();
+        if (result.manual) el("project-feedback").textContent = "Для смены активной папки перезапустите Agentum.";
+      } catch (e) { el("project-feedback").textContent = e.message; }
+    };
+    wrap.append(card,remove);
+    strip.appendChild(wrap);
   }
 
   const add = node("button", "role-card add");
@@ -2028,7 +2044,7 @@ const providerTemplates = {
   local: { name: "lan", endpoint: "http://127.0.0.1:11434/v1", apiKeyEnv: "" },
   openai: { name: "openai", endpoint: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY", local: false },
   openrouter: { name: "openrouter", endpoint: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY", local: false },
-  deepseek: { name: "deepseek", endpoint: "https://api.deepseek.com/v1", apiKeyEnv: "DEEPSEEK_API_KEY", local: false, models: ["deepseek-chat", "deepseek-reasoner"] },
+  deepseek: { name: "deepseek", endpoint: "https://api.deepseek.com/v1", apiKeyEnv: "DEEPSEEK_API_KEY", local: false, models: ["deepseek-flash", "deepseek-v4-pro"] },
   qwen: { name: "qwen", endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1", apiKeyEnv: "DASHSCOPE_API_KEY", local: false, models: ["qwen-max", "qwen-plus", "qwen-turbo"] },
   anthropic: { name: "anthropic", endpoint: "", auth: "anthropic", apiKeyEnv: "ANTHROPIC_API_KEY", local: false, models: ["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"] },
   // chatgpt signs in through the browser and spends the subscription limit;
@@ -2046,7 +2062,7 @@ const vendorHints = {
   chatgpt: "Вход в браузер — расходуется лимит подписки ChatGPT (Plus и т.п.), API-ключ не нужен.",
   openai: "Официальный API OpenAI по ключу Platform.",
   openrouter: "Агрегатор моделей по одному ключу.",
-  deepseek: "API DeepSeek по ключу с platform.deepseek.com.",
+  deepseek: "Нужен API-ключ с platform.deepseek.com. Обычный вход на сайте или в приложении DeepSeek не подключает API. Запросы оплачиваются отдельно.",
   qwen: "Alibaba Cloud DashScope (модели Qwen) по ключу.",
   qwenOAuth: "Вход в браузер (chat.qwen.ai) — расходуется лимит Qwen, API-ключ не нужен. Модели — через DashScope-совместимый API.",
   anthropic: "Официальный API Anthropic (Claude) по ключу с console.anthropic.com.",
@@ -3077,11 +3093,16 @@ function applyFrame(item, frame) {
       el("status").textContent = "задача " + (data.task || "");
       break;
     case "delta":
+      if (item.afterTool && data.text) {
+        item.text += "\n";
+        item.afterTool = false;
+      }
       item.text += data.text || "";
       paint(item);
       break;
     case "tool":
       item.text += (item.text ? "\n" : "") + "[инструмент] " + (data.name || "");
+      item.afterTool = true;
       paint(item);
       break;
     case "done":

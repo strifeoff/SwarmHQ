@@ -146,7 +146,15 @@ func (m *Manager) offers(shares []CloudShare) ([]mesh.CloudOffer, error) {
 	var personalErr error
 	for _, s := range shares {
 		if s.Personal {
-			if id := m.Registry.ChatGPTBinding(); id == "" {
+			if strings.HasPrefix(s.Model.ID, claudePrefix) {
+				if id := m.claude.binding(context.Background(), false); id == "" {
+					personalErr = errors.New(claudeLogin)
+					continue
+				} else if id != bindings[s.Model.ID] {
+					personalErr = errors.New(claudeChanged)
+					continue
+				}
+			} else if id := m.Registry.ChatGPTBinding(); id == "" {
 				personalErr = errors.New(personalLogin)
 				continue
 			} else if id != bindings[s.Model.ID] {

@@ -240,6 +240,7 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			call.System += "\nЭтап возобновлён. До повторения операций проверь текущее состояние и уже созданные файлы. Сохрани результаты предыдущих исполнителей. Не повторяй завершённые действия."
 		}
 		c.configureBlender(&j, t, &call)
+		c.configureClientWorkspace(j, *t, &call, attempt.FormatOnly)
 		call.ToolDigest = func(digest string) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -286,6 +287,9 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			if ctx.Err() != nil {
 				err = context.Cause(ctx)
 			}
+			if call.ClientWorkspace != nil {
+				result.staged, result.workerDir = call.ClientWorkspace.staged, call.ClientWorkspace.dir
+			}
 			c.finish(key, lease, p, result, err)
 		})
 	}
@@ -306,6 +310,10 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 	last := &t.Attempts[len(t.Attempts)-1]
 	if last.ID != l.attempt {
 		return
+	}
+	last.WorkerDir = reply.workerDir
+	if !last.FormatOnly {
+		t.PendingWrites = reply.staged
 	}
 	last.End = time.Now().UTC()
 	last.ThinkingIgnored = l.thinking.Snapshot().Ignored
@@ -365,7 +373,7 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 		case errors.Is(runErr, invalid):
 			reason = "invalid_output"
 			if t.Kind != "single" {
-				t.reject(strings.TrimSpace(reply.Text))
+				t.reject(strings.TrimSpace(reply.Text), runErr)
 			}
 		case errors.Is(runErr, denied):
 			reason = "permission_denied"
@@ -409,7 +417,11 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 			j.State = "blocked"
 			j.Reason = reason
 		}
+		if !t.pendingFormat() {
+			t.PendingWrites = nil
+		}
 	} else if j.State == "running" && j.Spec.Mode != Single {
+		t.PendingWrites = nil
 		if err := prepareReview(&j); err != nil {
 			j.State = "needs_revision"
 			j.Report = err.Error()

@@ -70,26 +70,29 @@ type Runtime interface {
 	Execute(context.Context, Call, func(string)) (Reply, error)
 }
 type Call struct {
-	AutoEffort     bool
-	Board          core.Tool
-	Inbox          func() string
-	Blender        *BlenderRun
-	Resume         bool
-	ToolDigest     func(string)
-	Inspect        *Inspector
-	Tool           func(name string, running bool)
-	Progress       func(phase string, input, output int)
-	MCP            map[string]string
-	Placement      Placement
-	Agent          Agent
-	System, Prompt string
-	History        []Turn
-	Files          map[string]string
-	ReadTool       bool
-	Images         []string
+	ClientWorkspace *ClientWorkspace
+	AutoEffort      bool
+	Board           core.Tool
+	Inbox           func() string
+	Blender         *BlenderRun
+	Resume          bool
+	ToolDigest      func(string)
+	Inspect         *Inspector
+	Tool            func(name string, running bool)
+	Progress        func(phase string, input, output int)
+	MCP             map[string]string
+	Placement       Placement
+	Agent           Agent
+	System, Prompt  string
+	History         []Turn
+	Files           map[string]string
+	ReadTool        bool
+	Images          []string
 }
 type Turn struct{ Role, Text string }
 type Reply struct {
+	staged         []Change
+	workerDir      string
 	EffortFallback bool
 	Diagnostic     string
 	Rounds         int
@@ -128,6 +131,7 @@ type Review struct {
 	Report   string `json:"report"`
 }
 type Attempt struct {
+	WorkerDir  string `json:",omitempty"`
 	AutoEffort bool   `json:",omitempty"`
 	Rounds     int    `json:",omitempty"`
 	Class      string `json:",omitempty"`
@@ -149,10 +153,11 @@ type Attempt struct {
 	Priced                           bool
 }
 type Task struct {
-	Pinned    bool     `json:",omitempty"`
-	Targets   []string `json:",omitempty"`
-	Strategy  string   `json:",omitempty"`
-	RetryFrom int      `json:",omitempty"`
+	PendingWrites []Change `json:",omitempty"`
+	Pinned        bool     `json:",omitempty"`
+	Targets       []string `json:",omitempty"`
+	Strategy      string   `json:",omitempty"`
+	RetryFrom     int      `json:",omitempty"`
 	Assignment
 	Kind, State, Reason, Result string
 	Attempts                    []Attempt
@@ -222,6 +227,7 @@ type Schedule struct {
 	Runs               int
 }
 type Request struct {
+	ClientTools                  bool          `json:",omitempty"`
 	Blender                      bool          `json:",omitempty"`
 	Optimization                 *Optimization `json:",omitempty"`
 	Reviewer                     string        `json:",omitempty"`

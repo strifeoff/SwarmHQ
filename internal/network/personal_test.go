@@ -56,6 +56,7 @@ func TestPersonalStreaming(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := New(dir, settings, reg, nil)
+	host.claude = nil // Isolate this ChatGPT-only fixture from the installed CLI.
 	t.Cleanup(host.Close)
 	cfg := host.View(ctx).Config
 	cfg.Mode, cfg.URL, cfg.NodeKey = "node", server.URL, issue("node", "pc1")

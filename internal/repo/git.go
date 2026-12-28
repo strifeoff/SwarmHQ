@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -71,22 +72,54 @@ func (b *limited) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// Finder does not source the user's shell profile. Only extend PATH for
+// repository commands, never for model-generated commands or the whole app.
+const macBins = "/opt/homebrew/bin:/usr/local/bin"
+
+func repoTool(name string) string {
+	if runtime.GOOS == "darwin" {
+		for _, bin := range strings.Split(macBins, ":") {
+			path := filepath.Join(bin, name)
+			if f, err := os.Stat(path); err == nil && f.Mode().IsRegular() && f.Mode().Perm()&0111 != 0 {
+				return path
+			}
+		}
+	}
+	return name
+}
+
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "http.followRedirects=false"}, args...)...)
+	prefix := []string{"--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "http.followRedirects=false"}
+	// Supplement existing helpers just for github.com. No global git config
+	// changes, including when a user only wants to clone a public repository.
+	if runtime.GOOS == "darwin" && len(args) > 0 && (args[0] == "-c" || args[0] == "clone" || args[0] == "fetch" || args[0] == "pull" || args[0] == "push") {
+		if _, err := exec.LookPath(repoTool("gh")); err == nil {
+			prefix = append(prefix, "-c", "credential.https://github.com.helper=!gh auth git-credential")
+		}
+	}
+	cmd := exec.CommandContext(ctx, repoTool("git"), append(prefix, args...)...)
+	setRepoEnv(cmd, dir)
+	return cmd
+}
+
+func setRepoEnv(cmd *exec.Cmd, dir string) {
 	cmd.Dir = dir
 	cmd.WaitDelay = 2 * time.Second
 	// The GUI is a separate Git client. Inherited repository overrides could
 	// otherwise direct changes to an unrelated index or work tree.
 	for _, line := range os.Environ() {
 		k, _, _ := strings.Cut(line, "=")
-		if strings.HasPrefix(strings.ToUpper(k), "GIT_") || strings.HasPrefix(strings.ToUpper(k), "GCM_") {
+		k = strings.ToUpper(k)
+		if strings.HasPrefix(k, "GIT_") || strings.HasPrefix(k, "GCM_") || runtime.GOOS == "darwin" && (k == "GH_TOKEN" || k == "GITHUB_TOKEN" || k == "GH_DEBUG") {
 			continue
 		}
 		cmd.Env = append(cmd.Env, line)
 	}
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_ALLOW_PROTOCOL=https:ssh")
+	if runtime.GOOS == "darwin" {
+		cmd.Env = append(cmd.Env, "PATH="+macBins+":"+os.Getenv("PATH"), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
+	}
 	hideConsole(cmd)
-	return cmd
 }
 
 func run(ctx context.Context, dir string, maxBytes int, args ...string) (string, error) {
@@ -243,7 +276,7 @@ func Preview(ctx context.Context, dir string, q Request) (string, error) {
 
 func status(ctx context.Context, dir string, full bool) (State, error) {
 	s := State{Files: []File{}, Branches: []string{}}
-	if _, err := exec.LookPath("git"); err != nil {
+	if _, err := exec.LookPath(repoTool("git")); err != nil {
 		return s, errors.New("Установите Git и перезапустите Agentum")
 	}
 	if dir == "" {

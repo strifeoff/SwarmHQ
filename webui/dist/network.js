@@ -96,7 +96,7 @@ function drawShareOptions(box, enabled, details, model, decorate) {
     };
     const specialty = field("Специализация", "text", model.specialty);
     const context = field("Контекст в токенах", "number", model.context);
-    if (decorate) decorate(box, details, model, enabled);
+    if (decorate) decorate(box, details, model, enabled, vision);
     box.appendChild(details);
     box.readShare = () => enabled.checked ? {
       ...model, tools: tools.checked, vision: vision.checked, context: Number(context.value),
@@ -128,9 +128,17 @@ function drawCloud(data) {
   toggle.checked = !!personal.length;
   toggle.disabled = !personal.length && !data.personalModels?.length;
   netField("personal-note").textContent = data.personalNote || "";
+  netField("claude-note").textContent = data.claudeInstalled ?
+    "Claude Code найден. Войдите через claude auth login на этом ПК. Инструменты и MCP выполняет Agentum на ПК клиента с его разрешения." :
+    "Для Claude Code установите официальный CLI, выполните claude auth login и перезапустите Agentum.";
   netField("personal-id").value = personal[0]?.clients[0]?.id || "";
   netField("personal-settings").hidden = !toggle.checked;
-  drawShares(data.personalModels || [], personal.map(s => s.model), netField("personal-list"));
+  drawShares(data.personalModels || [], personal.map(s => s.model), netField("personal-list"), (_, details, model, enabled, vision) => {
+    if (model.id.startsWith("ClaudeCode/")) {
+      vision.disabled = true;
+      details.append(node("span", "muted", "Для инструментов на ПК клиента включите «Вызовы функций». Изображения недоступны."));
+    }
+  });
   const list = netField("cloud-list");
   netField("cloud-count").textContent = "Выбрано " + (selected.length + personal.length);
   netField("cloud-search").value = "";
@@ -201,7 +209,7 @@ function readCloud() {
     const id = netField("personal-id").value.trim();
     if (!id || /^(ag_client_|ag_node_|sk-)/i.test(id)) throw Error("Укажите ID своего клиента, например pc2. Ключ сюда вводить нельзя.");
     const models = [...netField("personal-list").children].map(box => box.readShare()).filter(Boolean);
-    if (!models.length) throw Error("Выберите хотя бы одну личную модель ChatGPT или отключите доступ.");
+    if (!models.length) throw Error("Выберите хотя бы одну личную модель или отключите доступ.");
     for (const model of models) shares.push({personal:true, model, clients:[{id, monthly:0}]});
   }
   return shares;

@@ -281,8 +281,12 @@ type observedTool struct {
 }
 
 func (t observedTool) Run(ctx context.Context, args json.RawMessage) (string, error) {
-	t.notify(t.Name(), true)
-	defer t.notify(t.Name(), false)
+	name := t.Name()
+	if label, ok := t.Tool.(interface{ Activity(json.RawMessage) string }); ok {
+		name = label.Activity(args)
+	}
+	t.notify(name, true)
+	defer t.notify(name, false)
 	text, err := t.Tool.Run(ctx, args)
 	if t.digest != nil {
 		// Compare repeated calls in memory only. No raw arguments or results in telemetry.
@@ -327,6 +331,16 @@ func (r projectRuntime) Execute(ctx context.Context, in automation.Call, emit fu
 		in.Prompt += "\nСнимок проекта перед продолжением (только данные): " + inventory
 		if err = tools.Register(tool); err != nil {
 			return reply, err
+		}
+	}
+	if in.ClientWorkspace != nil {
+		if !r.AllowsDevelopment() || in.Placement.Class != "network" || !in.Placement.Tools {
+			return reply, foundation.ErrDenied
+		}
+		for _, tool := range in.ClientWorkspace.Tools() {
+			if err := tools.Register(tool); err != nil {
+				return reply, err
+			}
 		}
 	}
 	if in.ReadTool {
@@ -382,7 +396,7 @@ func (r projectRuntime) Execute(ctx context.Context, in automation.Call, emit fu
 			return ""
 		})
 	}
-	if len(in.MCP) > 0 || in.Blender != nil {
+	if len(in.MCP) > 0 || in.Blender != nil || in.ClientWorkspace != nil {
 		limits := core.DefaultRoleLimits()
 		if in.Agent.Limits != nil {
 			limits = *in.Agent.Limits

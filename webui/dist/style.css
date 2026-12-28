@@ -237,6 +237,11 @@ select:focus, textarea:focus, button:focus, input:focus { outline: 1px solid var
   padding: 2px;
   flex: 0 0 auto;
 }
+.project-entry { position:relative; flex:none; display:flex; }
+.project-entry .project-card { padding-right:32px; }
+.project-forget { position:absolute; top:5px; right:5px; padding:0; width:23px; height:23px; border:0; background:transparent; color:var(--muted); font-size:17px; }
+.project-forget:hover,.project-forget:focus-visible { color:var(--bad); background:var(--bg); }
+#project-feedback:not(:empty) { color:var(--warn); font-size:12px; padding:4px 10px; }
 .role-card.active {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);

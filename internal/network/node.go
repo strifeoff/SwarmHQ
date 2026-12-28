@@ -330,6 +330,9 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 	if personal {
 		p, client, err = w.manager.personalSource(req.Model)
 		if err != nil {
+			if strings.HasPrefix(req.Model, claudePrefix) {
+				return fail(claudeLogin)
+			}
 			return fail("личный доступ недоступен. Проверьте вход в ChatGPT и настройки на узле")
 		}
 	} else if share.Cloud {
@@ -423,6 +426,10 @@ func (w *worker) generate(ctx context.Context, job mesh.Work) (int, int, error) 
 					switch {
 					case err.Error() == accountError:
 						packet.Error = accountError
+					case errors.Is(err, errClaudeTool):
+						packet.Error = errClaudeTool.Error()
+					case p.Auth == "claude-code":
+						packet.Error = "Claude Code на узле не завершил запрос. Проверьте версию CLI, вход и лимиты подписки"
 					case strings.Contains(err.Error(), "401"), strings.Contains(err.Error(), "403"):
 						packet.Error = "проверьте API-ключ и доступ к модели на узле"
 						if personal {

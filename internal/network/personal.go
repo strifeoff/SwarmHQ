@@ -19,7 +19,7 @@ const personalLogin = "Войдите в ChatGPT на этом ПК в наст�
 const personalChanged = "Аккаунт ChatGPT изменился. Отключите личный доступ, примените изменения и выберите модели заново."
 
 func personalProvider(p resolver.ProviderConfig) bool {
-	return p.Auth == resolver.ChatGPTAuth && strings.TrimRight(p.Endpoint, "/") == resolver.ChatGPTBackendURL &&
+	return p.Name != "ClaudeCode" && p.Auth == resolver.ChatGPTAuth && strings.TrimRight(p.Endpoint, "/") == resolver.ChatGPTBackendURL &&
 		!p.IsLocal() && !strings.EqualFold(p.Name, "Network") && !strings.Contains(p.Name, "/")
 }
 
@@ -42,15 +42,15 @@ func (m *Manager) personalModels() ([]mesh.Model, string) {
 	if current == "" {
 		return nil, personalLogin
 	}
-	if old := personalBinding(m.snapshot()); old != "" && old != current {
+	if old := personalBinding(m.snapshot(), false); old != "" && old != current {
 		return nil, personalChanged
 	}
 	return models, ""
 }
 
-func personalBinding(s saved) string {
+func personalBinding(s saved, claude bool) string {
 	for _, grant := range s.Cloud {
-		if grant.Personal {
+		if grant.Personal && strings.HasPrefix(grant.Model.ID, claudePrefix) == claude {
 			return s.Bindings[grant.Model.ID]
 		}
 	}
@@ -58,6 +58,12 @@ func personalBinding(s saved) string {
 }
 
 func (m *Manager) personalModel(ref string) (resolver.ProviderConfig, error) {
+	if model, ok := strings.CutPrefix(ref, claudePrefix); ok {
+		if !slices.Contains(claudeAliases, model) || m.claude == nil {
+			return resolver.ProviderConfig{}, errors.New(claudeLogin)
+		}
+		return resolver.ProviderConfig{Name: "ClaudeCode", Auth: "claude-code", Endpoint: "https://claude.ai"}, nil
+	}
 	b, err := m.settings.Resolve(ref)
 	if err != nil || !personalProvider(b.Provider) || b.Model == "" || ref != b.Provider.Name+"/"+b.Model || !slices.Contains(b.Provider.Models, b.Model) {
 		return resolver.ProviderConfig{}, errors.New("выберите модель из списка личного провайдера ChatGPT")
@@ -69,9 +75,10 @@ func (m *Manager) personalModel(ref string) (resolver.ProviderConfig, error) {
 // Preserve the original sign-in on autosave and mode switches. A logout or
 // account change suspends only these offers, leaving local/API models online.
 func (m *Manager) validatePersonal(s *saved, bind bool) error {
-	var device, pinned string
+	var device string
+	pinned := map[bool]string{}
 	old := m.snapshot()
-	identity := personalBinding(old)
+	var cliID string
 	for i := range s.Cloud {
 		g := &s.Cloud[i]
 		if !g.Personal {
@@ -79,18 +86,21 @@ func (m *Manager) validatePersonal(s *saved, bind bool) error {
 		}
 		if !g.Model.Cloud || len(g.Clients) != 1 || g.Clients[0].Monthly != 0 || !mesh.Identifier.MatchString(g.Clients[0].ID) ||
 			device != "" && device != g.Clients[0].ID {
-			return errors.New("для всех личных моделей ChatGPT укажите один ID своего ПК")
+			return errors.New("для всех личных моделей укажите один ID своего ПК")
 		}
 		device = g.Clients[0].ID
 		ref := g.Model.ID
+		cli := strings.HasPrefix(ref, claudePrefix)
+		prefix, changed := "personal:", personalChanged
+		if cli {
+			prefix, changed = "claude:", claudeChanged
+			if !slices.Contains(claudeAliases, strings.TrimPrefix(ref, claudePrefix)) || g.Model.Vision {
+				return errors.New("Claude Code поддерживает sonnet, opus и haiku без изображений")
+			}
+		}
 		g.Model.InputPrice, g.Model.OutputPrice = 0, 0
 		if bind {
-			if identity == "" {
-				identity = m.Registry.ChatGPTBinding()
-			}
-			if identity == "" {
-				return errors.New(personalLogin)
-			}
+			identity := personalBinding(old, cli)
 			unchanged := old.Bindings[ref] == identity && slices.ContainsFunc(old.Cloud, func(prev CloudShare) bool {
 				return prev.Personal && prev.Model.ID == ref && len(prev.Clients) == 1 && prev.Clients[0].ID == device
 			})
@@ -101,17 +111,33 @@ func (m *Manager) validatePersonal(s *saved, bind bool) error {
 				if _, err := m.personalModel(ref); err != nil {
 					return err
 				}
-				if identity != m.Registry.ChatGPTBinding() {
-					return errors.New(personalChanged)
+				var current string
+				if cli {
+					if cliID == "" {
+						cliID = m.claude.binding(context.Background(), true)
+					}
+					current = cliID
+					if current == "" {
+						return errors.New(claudeLogin)
+					}
+				} else {
+					current = m.Registry.ChatGPTBinding()
+					if current == "" {
+						return errors.New(personalLogin)
+					}
 				}
+				if identity != "" && identity != current {
+					return errors.New(changed)
+				}
+				identity = current
 			}
 			s.Bindings[ref] = identity
 		}
 		id := s.Bindings[ref]
-		if !strings.HasPrefix(id, "personal:") || pinned != "" && pinned != id {
-			return errors.New(personalChanged)
+		if !strings.HasPrefix(id, prefix) || pinned[cli] != "" && pinned[cli] != id {
+			return errors.New(changed)
 		}
-		pinned = id
+		pinned[cli] = id
 	}
 	return nil
 }
@@ -131,6 +157,13 @@ func (m *Manager) personalSource(ref string) (resolver.ProviderConfig, generator
 	p, err := m.personalModel(ref)
 	if err != nil {
 		return p, nil, err
+	}
+	if p.Auth == "claude-code" {
+		pin := m.snapshot().Bindings[ref]
+		if pin == "" || m.claude.binding(context.Background(), false) != pin {
+			return p, nil, errors.New(claudeLogin)
+		}
+		return p, claudeSession{m.claude, pin}, nil
 	}
 	stream := personalHTTP
 	if m.cloudTransport != nil {

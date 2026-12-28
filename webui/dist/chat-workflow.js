@@ -56,7 +56,7 @@ window.chatWorkflow=(()=>{
   const base='/api/v1/automation';
   const controls=el('chat-workflow'),consent=el('chat-external');
   const terminal=new Set(['completed','cancelled','rejected']);
-  const names={running:'В работе',waiting_plan:'План готов к согласованию',waiting_input:'Прораб просит уточнение',waiting_release:'Результат готов к приёмке',needs_revision:'Требуется доработка',paused:'Пауза',blocked:'Задача остановлена',completed:'Готово',rejected:'Отклонено',cancelled:'Отменено',ready:'В очереди',done:'Готово',failed:'Ошибка',interrupted:'Прервано',provider_auth:'Проверьте ключ или вход в аккаунт модели',model_missing:'Проверьте адрес и ID модели',context_window:'Входные данные не помещаются в контекст модели',provider_changed:'Изменился адрес модели',offline:'Нет связи с моделью',permission_denied:'Передача данных запрещена политикой проекта',invalid_output:'Модель вернула ответ в неверном формате',worker_busy:'Исполнитель занят',timeout:'Модель не ответила вовремя',retry_limit:'Лимит попыток',ram_unavailable:'Недостаточно RAM или нет данных о ней',vram_unavailable:'Недостаточно VRAM или нет данных о ней'};
+  const names={running:'В работе',waiting_plan:'План готов к согласованию',waiting_input:'Прораб просит уточнение',waiting_release:'Результат готов к приёмке',needs_revision:'Требуется доработка',paused:'Пауза',blocked:'Задача остановлена',completed:'Готово',rejected:'Отклонено',cancelled:'Отменено',ready:'В очереди',done:'Готово',failed:'Ошибка',interrupted:'Прервано',provider_auth:'Проверьте ключ или вход в аккаунт модели',model_missing:'Проверьте адрес и ID модели',context_window:'Входные данные не помещаются в контекст модели',provider_changed:'Изменился адрес модели',offline:'Нет связи с моделью',permission_denied:'Передача данных запрещена политикой проекта',invalid_output:'Ответ не прошёл проверку этапа',worker_busy:'Исполнитель занят',timeout:'Модель не ответила вовремя',retry_limit:'Лимит попыток',ram_unavailable:'Недостаточно RAM или нет данных о ней',vram_unavailable:'Недостаточно VRAM или нет данных о ней'};
   const modeNames={developer:'Разработчик',operator:'Оператор'};
   let supported=false,project='',workspace='',submitting=false,consentTeam='';
   const cards=new Map();
@@ -371,6 +371,7 @@ window.chatWorkflow=(()=>{
         if(attempt.Rounds)label.push('Запросов к модели · '+attempt.Rounds);
         if(attempt.FormatOnly)label.push('Только формат');
         history.append(node('div','',label.join(' · ')));
+        if(attempt.WorkerDir)history.append(node('div','dev-path','Рабочая копия · '+attempt.WorkerDir));
         rejectedReply(history,attempt);
       }
       box.insertBefore(history,preview);
@@ -878,8 +879,16 @@ window.chatWorkflow=(()=>{
       node('p','','Для этого задания разрешаю запись в новые подпапки, загрузку зависимостей, запуск кода и тестов с моими правами. Проверенные сборки остаются на диске. Журнал ошибок доступен выбранным моделям.'),
       node('div','dev-path',workspace));
     if(j.Spec.MCP&&Object.keys(j.Spec.MCP).length)consent.append(node('p','','При повторной приёмке могут снова вызываться инструменты MCP.'));
+    const clientTools=node('input');clientTools.type='checkbox';
+    if(j.State==='waiting_plan'&&Object.values(j.Team).some(a=>/^Network\/[^/]+\/ClaudeCode\//.test(a.Model))){
+      const label=node('label','');
+      clientTools.checked=!!card.allowClientTools;
+      clientTools.onchange=()=>{card.allowClientTools=clientTools.checked};
+      label.append(clientTools,' Разрешаю Claude Code в этом задании читать и создавать файлы в отдельной копии на этом ПК, запускать сборку и тесты с моими правами и получать вывод команд.');
+      consent.append(label,node('p','muted','На узле включите «Вызовы функций». Для MCP нужно отдельное разрешение при отправке задачи.'));
+    }
     button(consent,j.State==='waiting_plan'?'Утвердить план и запустить полный цикл':'Запустить проверку и исправления',async()=>{
-      await post({Action:'develop',Value:'allow-local-execution',ID:j.ID,Version:j.Version},card.item.project);
+      await post({Action:'develop',Value:'allow-local-execution',ClientTools:clientTools.checked,ID:j.ID,Version:j.Version},card.item.project);
       await load(card);
     });
     card.el.append(consent);

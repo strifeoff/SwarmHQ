@@ -20,30 +20,48 @@ import (
 // No external model or npm registry. A real npm file dependency is installed,
 // the first test fails, the second run catches a browser error, the third passes.
 func TestDevelopmentBrowser(t *testing.T) {
-	runDevelopmentBrowser(t, false)
+	runDevelopmentBrowser(t, false, false)
 }
 
 func TestRecoveryBrowser(t *testing.T) {
-	runDevelopmentBrowser(t, true)
+	runDevelopmentBrowser(t, true, false)
 }
 
-func runDevelopmentBrowser(t *testing.T, recoverReview bool) {
+func TestClaudeDevelopmentBrowser(t *testing.T) {
+	runDevelopmentBrowser(t, false, true)
+}
+
+func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 	browser := os.Getenv("AGENTUM_TEST_BROWSER")
 	if browser == "" {
 		t.Skip("set AGENTUM_TEST_BROWSER for browser integration")
 	}
 	dir := t.TempDir()
-	for _, key := range []string{"APPDATA", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "LOCALAPPDATA"} {
+	for _, key := range []string{"APPDATA", "XDG_CONFIG_HOME", "HOME", "CODEX_HOME"} {
 		t.Setenv(key, dir)
 	}
 	var fix atomic.Int32
 	var plans, workers, reviews, formats atomic.Int32
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if claude && r.URL.Path == "/api/nodes" {
+			fmt.Fprint(w, `[{"id":"pc1","name":"PC1","limit":1,"online":true,"models":[{"id":"ClaudeCode/sonnet","tools":true,"cloud":true}]}]`)
+			return
+		}
+		if claude && r.Method == "GET" {
+			fmt.Fprint(w, `{"data":[{"id":"pc1/ClaudeCode/sonnet"}]}`)
+			return
+		}
 		if r.Method == "GET" {
 			fmt.Fprint(w, `{"data":[{"id":"demo"}]}`)
 			return
 		}
-		var in struct{ Messages []struct{ Content string } }
+		var in struct {
+			Messages []struct {
+				Content string
+				Role    string
+			}
+			Tools []struct{ Function struct{ Name string } }
+		}
 		if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Messages) < 2 {
 			http.Error(w, "invalid", 400)
 			return
@@ -55,6 +73,33 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool) {
 			plans.Add(1)
 			reply = `{"summary":"Тест проекта","question":"","tasks":[{"id":"app","agent":"chat-0","prompt":"Создать приложение","depends":[],"priority":1,"criteria":"Работает"}]}`
 		case strings.Contains(sys, "Выполни указанное поручение"):
+			if claude {
+				names := map[string]bool{}
+				for _, tool := range in.Tools {
+					names[tool.Function.Name] = true
+				}
+				if !names["write_file"] || !names["run_command"] || !names["read_file"] {
+					t.Error("missing client tools")
+					http.Error(w, "denied", 400)
+					return
+				}
+				send := func(id, name, arguments string) {
+					w.Header().Set("Content-Type", "application/json")
+					quoted, _ := json.Marshal(arguments)
+					fmt.Fprintf(w, `{"choices":[{"message":{"tool_calls":[{"id":"%s","type":"function","function":{"name":"%s","arguments":%s}}]}}]}`, id, name, quoted)
+				}
+				if in.Messages[len(in.Messages)-1].Role != "tool" {
+					send("call1", "write_file", `{"path":"index.js","content":"console.log('client-probe')"}`)
+					return
+				}
+				if strings.Contains(prompt, "Записано index.js") {
+					send("call2", "run_command", `{"command":"node index.js"}`)
+					return
+				}
+				if !strings.Contains(prompt, "client-probe") {
+					t.Errorf("client command failed %.250s", prompt)
+				}
+			}
 			workers.Add(1)
 			files := map[string]string{
 				"package.json":             `{"name":"agentum-fixture","version":"1.0.0","dependencies":{"local-value":"file:./local-value"},"scripts":{"build":"node build.js","test":"node test.js"}}`,
@@ -121,7 +166,16 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool) {
 		"roles.json":           `{"version":1,"roles":[{"name":"Прораб","model":"test/demo","main":true}]}`,
 		"index.html":           "untouched",
 	} {
+		if claude && name == "roles.json" {
+			body = strings.ReplaceAll(body, "test/demo", "Network/pc1/ClaudeCode/sonnet")
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if claude {
+		conf := fmt.Sprintf(`{"mode":"client","url":%q,"clientKey":"ag_client_test","device":"test","limit":1,"routing":{"max":1,"preference":"баланс"}}`, host.URL)
+		if err := os.WriteFile(filepath.Join(dir, ".agentum", "network.json"), []byte(conf), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -149,11 +203,30 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool) {
 	if err := chromedp.Do(test, chromedp.EmulateViewport(1480, 1000)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(test, chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.Click(css(`label:has(input[value=developer]) span`)), chromedp.SendKeys(css("#prompt"), "Сделать приложение"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-allow button"))); err != nil {
-		t.Fatal("plan", err)
+	if err := chromedp.Do(test, chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.Click(css(`label:has(input[value=developer]) span`))); err != nil {
+		t.Fatal(err)
+	}
+	if claude {
+		if err := chromedp.Do(test, chromedp.Click(css("#chat-external"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planCtx, stopPlan := context.WithTimeout(test, 12*time.Second)
+	defer stopPlan()
+	if err := chromedp.Do(planCtx, chromedp.SendKeys(css("#prompt"), "Сделать приложение"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-allow button"))); err != nil {
+		detail, _ := chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('#status')?.textContent + ' / ' + document.querySelector('.chat-run-state')?.textContent`))
+		t.Fatal("plan", err, detail)
 	}
 	if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-dev-*")); len(matches) > 0 {
 		t.Fatal("ran before approval")
+	}
+	if claude {
+		if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-worker-*")); len(matches) > 0 {
+			t.Fatal("worker ran before consent")
+		}
+		if err := chromedp.Do(test, chromedp.Click(css(".dev-allow input[type=checkbox]"))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if recoverReview {
 		if err := chromedp.Do(test, chromedp.Click(css(".chat-run-actions button")), chromedp.WaitVisible(css(".retry-review .review-tests button"))); err != nil {
@@ -178,6 +251,14 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool) {
 		status, _ = chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('.chat-run-state')?.textContent||""`))
 		if status == "Результат готов к приёмке" || status == "Задача остановлена" || status == "Требуется доработка" {
 			break
+		}
+	}
+	if claude {
+		if contents, err := os.ReadFile(filepath.Join(dir, "index.js")); err == nil {
+			t.Fatal("modified original", len(contents))
+		}
+		if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-worker-*/index.js")); len(matches) != 1 {
+			t.Fatal("worker files", matches, status)
 		}
 	}
 	if plans.Load() != 1 || workers.Load() != 1 {
@@ -220,6 +301,11 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool) {
 	}
 	if err := chromedp.Do(test, chromedp.Click(css(".run-files .run-file-controls button")), chromedp.WaitVisible(css(".run-file-status.saved"))); err != nil {
 		t.Fatal(err)
+	}
+	if claude {
+		if files, _ := filepath.Glob(filepath.Join(dir, "Agentum-result-*/index.js")); len(files) != 1 {
+			t.Fatal("missing tool writes in export")
+		}
 	}
 	if copies, _ := filepath.Glob(filepath.Join(dir, "Agentum-result-*")); len(copies) != 1 {
 		t.Fatal("copies", copies)
