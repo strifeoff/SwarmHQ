@@ -67,13 +67,30 @@ window.chatWorkflow=(()=>{
     toolConsent.checked=false;
     return selected();
   }
+  const extraRoles=new WeakMap(),sshConsent=el('ssh-consent');
+  const extras=()=>state.current?extraRoles.get(currentDialog())||{}:{};
+  const target=s=>s.User+'@'+s.Host+':'+s.Port;
+  function takeAccess(){
+    const a=extras(),SSH=sshConsent.checked?a.SSH:undefined;
+    sshConsent.checked=false;
+    if(SSH||a.image)return {SSH,Image:a.image?crypto.randomUUID():undefined};
+  }
   function teamCard(strip){
+    const a=extras();
+    function tile(title,name,subtitle,open){
+      const b=node('button','role-card mcp-card');
+      b.type='button';b.title=name;
+      b.append(node('strong','',title),node('span','',name),node('small','muted',subtitle));
+      b.onclick=open;strip.insertBefore(b,strip.querySelector('.add'));
+    }
+    if(a.image)tile('Изображения','ChatGPT · Codex','1 PNG на задание',showImage);
+    if(a.SSH)tile('SSH',target(a.SSH),'Доступ по разрешению',showSSH);
     const names=Object.keys(selected());
     if(!names.length)return;
     const card=node('button','role-card mcp-card');
     card.type='button';card.title=names.join('\n');
     card.append(node('strong','','MCP · '+names.length),node('span','',names.join(', ')),node('small','muted','Инструменты команды'));
-    card.onclick=showMCP;strip.append(card);
+    card.onclick=showMCP;strip.insertBefore(card,strip.querySelector('.add'));
   }
   const status=()=>el('status');
   const mode=()=>controls.querySelector('input:checked')?.value||'single';
@@ -89,13 +106,16 @@ window.chatWorkflow=(()=>{
       input.checked=input.value===current;
     }
     const team=activeTeam();
-    const signature=JSON.stringify([workspace,state.current,current,selected(),team.map(n=>[n,state.roles.find(r=>r.name===n)?.model])]);
-    if(consentTeam!==signature){consent.checked=false;toolConsent.checked=false;el('chat-facts').checked=false}
+    const signature=JSON.stringify([workspace,state.current,current,selected(),extras(),team.map(n=>[n,state.roles.find(r=>r.name===n)?.model])]);
+    if(consentTeam!==signature){consent.checked=false;toolConsent.checked=false;sshConsent.checked=false;el('chat-facts').checked=false}
     consentTeam=signature;
     el('operator-link').hidden=current!=='operator'||!supported;
     el('chat-facts-row').hidden=current!=='developer'||!supported;
     el('chat-hybrid-row').hidden=current!=='developer'||!supported||team.length<2;
     el('chat-hybrid').checked=currentDialog().hybrid!==false;
+    const ssh=extras().SSH;
+    el('ssh-consent-row').hidden=!ssh;
+    el('ssh-summary').textContent=ssh?'Разрешаю всей команде любые команды на '+target(ssh)+' до конца этого задания. Модели получат вывод.':'';
     el('mcp-consent-row').hidden=!Object.keys(selected()).length;
     el('chat-external-row').hidden=current==='single'||!supported;
     el('chat-mode-hint').textContent=current==='single'?'':supported?
@@ -210,13 +230,75 @@ window.chatWorkflow=(()=>{
       action(panel,'Применить к команде',()=>{
         if(Object.keys(draft).length>32)throw new Error('Выберите до 32 инструментов');
         toolSets.set(dialog,draft);sync();
-        const strip=el('roles');strip.querySelector('.mcp-card')?.remove();
+        const strip=el('roles');strip.querySelectorAll('.mcp-card').forEach(b=>b.remove());
         teamCard(strip);modal.close();
       }).className='primary';
     }
     try{render(await api('/api/mcp'))}catch(e){notice.textContent=e.message}
   }
   el('role-mcp').onclick=showMCP;
+  function setExtra(dialog,change){
+    if(dialog!==currentDialog())throw Error('Диалог изменился. Откройте настройки заново.');
+    extraRoles.set(dialog,{...extras(),...change});
+    sshConsent.checked=false;
+    const strip=el('roles');
+    strip.querySelectorAll('.mcp-card').forEach(b=>b.remove());
+    teamCard(strip);sync();modal.close();
+  }
+  function showImage(){
+    closeRolePicker();show('Генератор изображений');
+    const dialog=currentDialog();
+    panel.append(node('p','','Прораб и исполнители смогут вызвать generate_image. Результат появится в чате, где можно скачать PNG. Один рисунок на задание.'));
+    panel.append(node('p','access-warning','Описания отправляются в Codex на этом ПК через аккаунт ChatGPT. Расходуется лимит подписки. Для подключения войдите в Codex через ChatGPT.'));
+    if(extras().image)action(panel,'Отключить генератор',()=>setExtra(dialog,{image:false}));
+    else action(panel,'Проверить вход и подключить',async()=>{
+      await api('/api/role-image-status');
+      setExtra(dialog,{image:true});
+    }).className='primary';
+  }
+  function showSSH(){
+    closeRolePicker();show('SSH · Сервер для команды');
+    const dialog=currentDialog(),old=extras().SSH||{},grid=node('section','ssh-fields');
+    function field(name,value,placeholder){
+      const label=node('label','',name),input=node('input');
+      input.value=value||'';input.placeholder=placeholder;input.autocomplete='off';
+      label.append(input);grid.append(label);return input;
+    }
+    const host=field('Адрес сервера',old.Host,'server.example.org'),port=field('Порт',old.Port||22,'22'),
+      user=field('Пользователь',old.User,'deploy'),key=field('Имя ключа в ~/.ssh',old.Key,'По умолчанию или агент');
+    panel.append(grid,node('p','muted','Системный OpenSSH, Linux / sh. Сначала проверьте отпечаток сервера в терминале и настройте вход по ключу. Пароль и содержимое ключа сюда не вводите.'));
+    panel.append(node('p','access-warning','После вашего разрешения все модели команды смогут выполнять любые команды с правами выбранного пользователя. Вывод может содержать секреты. Используйте отдельную учётную запись с минимальными правами.'));
+    action(panel,'Выбрать сервер',()=>{
+      const SSH={Host:host.value.trim(),User:user.value.trim(),Key:key.value.trim(),Port:Number(port.value)};
+      if(!/^[a-z0-9][a-z0-9._:-]*$/i.test(SSH.Host)&&!/^:[a-f0-9:]+$/i.test(SSH.Host)||!Number.isInteger(SSH.Port)||SSH.Port<1||SSH.Port>65535||
+         !/^[a-z0-9_][a-z0-9_.-]{0,63}$/i.test(SSH.User)||SSH.Key&&!/^[a-z0-9_][a-z0-9_.-]{0,63}$/i.test(SSH.Key))throw Error('Проверьте адрес, пользователя, порт и имя файла ключа.');
+      setExtra(dialog,{SSH});
+    }).className='primary';
+    if(old.Host)action(panel,'Убрать сервер из команды',()=>setExtra(dialog,{SSH:undefined}));
+  }
+  el('role-image').onclick=showImage;
+  el('role-ssh').onclick=showSSH;
+  const fetching=new WeakSet();
+  async function picture(item){
+    const box=item.el;
+    if(!box||!item.imageRun||fetching.has(box)||box.querySelector('.generated-picture'))return;
+    fetching.add(box);
+    try{
+      const res=await fetch('/api/role-image/'+encodeURIComponent(item.imageRun),{headers:{'X-Agentum-Token':token}});
+      if(!res.ok||res.headers.get('Content-Type')!=='image/png')return;
+      const reader=new FileReader();
+      reader.onload=()=>{
+        if(!box.isConnected||box.querySelector('.generated-picture'))return;
+        const follow=nearBottom(),panel=node('figure','generated-picture'),img=node('img'),link=node('a','','Скачать PNG');
+        img.alt='Сгенерированное изображение';img.src=link.href=reader.result;
+        link.download='Agentum-'+item.imageRun+'.png';
+        panel.append(img,link);box.append(panel);
+        if(follow)img.onload=()=>{el('messages').scrollTop=el('messages').scrollHeight};
+      };
+      reader.readAsDataURL(await res.blob());
+    }catch(e){status().textContent='Не удалось загрузить изображение'}
+    finally{fetching.delete(box)}
+  }
   const link=body=>api('/api/operator-link',{method:'POST',body});
   el('operator-link').onclick=async()=>{
     show('Оператор · Локальный MCP-сервер');
@@ -880,11 +962,11 @@ window.chatWorkflow=(()=>{
       node('div','dev-path',workspace));
     if(j.Spec.MCP&&Object.keys(j.Spec.MCP).length)consent.append(node('p','','При повторной приёмке могут снова вызываться инструменты MCP.'));
     const clientTools=node('input');clientTools.type='checkbox';
-    if(j.State==='waiting_plan'&&Object.values(j.Team).some(a=>/^Network\/[^/]+\/ClaudeCode\//.test(a.Model))){
+    if(j.State==='waiting_plan'&&(j.ClientToolsAvailable||Object.values(j.Team).some(a=>/^Network\/[^/]+\/ClaudeCode\//.test(a.Model)))){
       const label=node('label','');
       clientTools.checked=!!card.allowClientTools;
       clientTools.onchange=()=>{card.allowClientTools=clientTools.checked};
-      label.append(clientTools,' Разрешаю Claude Code в этом задании читать и создавать файлы в отдельной копии на этом ПК, запускать сборку и тесты с моими правами и получать вывод команд.');
+      label.append(clientTools,' Разрешаю ChatGPT и Claude Code в этом задании читать и создавать файлы в отдельной копии на этом ПК, запускать сборку и тесты с моими правами и получать вывод команд.');
       consent.append(label,node('p','muted','На узле включите «Вызовы функций». Для MCP нужно отдельное разрешение при отправке задачи.'));
     }
     button(consent,j.State==='waiting_plan'?'Утвердить план и запустить полный цикл':'Запустить проверку и исправления',async()=>{
@@ -1054,6 +1136,7 @@ window.chatWorkflow=(()=>{
       card.data=data;
       if(data.Version!==card.version){
         const follow=nearBottom();draw(card,data);
+        if(data.Spec?.ImageRun){card.item.imageRun=data.Spec.ImageRun;picture(card.item)}
         updateLive(card);
         if(follow)el('messages').scrollTop=el('messages').scrollHeight;
       }else updateLive(card);
@@ -1087,7 +1170,7 @@ window.chatWorkflow=(()=>{
       const routes=routesFor(view,team);
       const remote=team.filter(n=>routes.get(n).Class!=='local');
       if(remote.length&&!consent.checked)throw new Error('Для отправки вне этого ПК отметьте разрешение над полем ввода. Роли · '+remote.join(', '));
-      const data=await post({Action:'start',Attachments:attachments,Targets:Object.fromEntries(team.map(n=>[n,routes.get(n).Binding])),
+      const data=await post({Action:'start',Access:takeAccess(),Attachments:attachments,Targets:Object.fromEntries(team.map(n=>[n,routes.get(n).Binding])),
         Spec:{Mode:selectedMode,Goal:text,ChatRoles:team,MCP:takeTools(),UseBoard:selectedMode==='developer'&&el('chat-facts').checked,Strategy:selectedMode==='operator'?'automatic':'assisted',
           Hybrid:selectedMode==='developer'&&team.length>1&&el('chat-hybrid').checked,
           Parallel:Math.min(4,Math.max(1,team.length-(selectedMode==='developer'&&el('chat-hybrid').checked?0:1))),External:remote.length>0,Trigger:'once'}});
@@ -1105,7 +1188,7 @@ window.chatWorkflow=(()=>{
     finally{submitting=false;updateSendButton()}
   }
   return {
-    sync,mount,teamCard,takeTools,paintRoles,syncReasoning,openEconomy,saveEconomy,
+    sync,mount,teamCard,takeTools,takeAccess,picture,paintRoles,syncReasoning,openEconomy,saveEconomy,
     availability(value,folder){supported=!!value;workspace=folder||'';sync()},
     submit(text,files){
       if(Object.keys(selected()).length&&!toolConsent.checked){status().textContent='Разрешите вызовы выбранных инструментов или уберите их в карточке MCP.';return true}

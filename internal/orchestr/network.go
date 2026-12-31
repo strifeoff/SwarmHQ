@@ -270,7 +270,7 @@ func (s *Slot) toolsFor(target string, tools []core.ToolSpec) []core.ToolSpec {
 				continue
 			}
 		default:
-			if remote && !cfg.RoleTools && (slices.Contains(s.spec.Tools, tool.Function.Name) || strings.HasPrefix(tool.Function.Name, "mcp_")) {
+			if remote && !cfg.RoleTools && (slices.Contains(s.spec.Tools, tool.Function.Name) || strings.HasPrefix(tool.Function.Name, "mcp_") || tool.Function.Name == "ssh_command" || tool.Function.Name == "generate_image") {
 				continue
 			}
 		}

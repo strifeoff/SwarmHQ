@@ -11,15 +11,31 @@ import (
 	"agentum/internal/core"
 	"agentum/internal/foundation"
 	"agentum/internal/mcp"
+	"agentum/internal/mesh"
 )
 
 // Only a local UI action may start a configured program. Model calls and
 // restored jobs cannot start new servers or expand their tool selection.
 type teamMCP struct {
+	session string
+	roles   sync.Map // Local grants disappear with this project session.
 	mu      sync.Mutex
 	closed  bool
 	servers map[string]*teamServer
 }
+
+// Preserve idempotency for retries of the same start request. Never reactivate
+// a previous process's permissions or persist an SSH login or key filename.
+func (h *teamMCP) roleID(key string, access roleAccess) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.session == "" {
+		h.session = mesh.ID()
+	}
+	data, _ := json.Marshal([]any{h.session, key, access})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 type teamServer struct {
 	pool            *mcp.Pool
 	registry        *core.ToolRegistry

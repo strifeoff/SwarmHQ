@@ -44,7 +44,9 @@ func call(ctx context.Context, base, key, session, path string, input, output an
 	if err != nil {
 		return 0, err
 	}
-	r.Header.Set("Authorization", "Bearer "+key)
+	if key != "" {
+		r.Header.Set("Authorization", "Bearer "+key)
+	}
 	if session != "" {
 		r.Header.Set("X-Node-Session", session)
 	}

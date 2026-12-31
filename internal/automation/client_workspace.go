@@ -30,10 +30,14 @@ type ClientWorkspace struct {
 	runs       int
 }
 
+func (p Placement) IsDeveloperClient() bool {
+	_, _, claude := mesh.ClaudeTarget(p.Ref)
+	return p.Class == "network" && (claude || p.ChatGPT) || p.Class == "cloud" && p.ChatGPT
+}
+
 func (c *Controller) configureClientWorkspace(j Job, t Task, call *Call, formatOnly bool) {
 	p := call.Placement
-	_, _, claude := mesh.ClaudeTarget(p.Ref)
-	if !claude || p.Class != "network" || !p.Tools || !j.Spec.External ||
+	if !p.IsDeveloperClient() || !p.Tools || !j.Spec.External ||
 		j.Spec.Mode != Developer || j.Spec.Pipeline == "onboarding" || j.Development == nil ||
 		!j.Development.ClientTools || j.Development.Blender || formatOnly ||
 		(t.Kind != "work" && t.Kind != "repair") || !c.developmentAllowed() {

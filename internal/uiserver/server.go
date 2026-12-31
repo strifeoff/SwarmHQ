@@ -309,6 +309,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/network", s.networkState)
 		mux.HandleFunc("POST /api/network", s.networkSave)
 		mux.HandleFunc("POST /api/network/test", s.networkSave)
+		mux.HandleFunc("POST /api/network/pair/{op}", s.networkPair)
 		mux.HandleFunc("GET /api/network/discover", s.networkDiscover)
 	}
 	mux.HandleFunc("GET /api/slots", s.handleSlots)
@@ -320,6 +321,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /mcp", s.foundation.operator.serve)
 	}
 	mux.HandleFunc("POST /api/chat", s.handleChat)
+	mux.HandleFunc("GET /api/role-image/{id}", serveRoleImage)
+	mux.HandleFunc("GET /api/role-image-status", imageStatus)
 	mux.HandleFunc("POST /api/spawn", s.handleSpawn)
 	mux.HandleFunc("POST /api/cancel", s.handleCancel)
 	mux.HandleFunc("POST /api/confirm", s.handleConfirm)

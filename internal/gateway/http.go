@@ -43,7 +43,7 @@ func (g *Gateway) authorize(kind string, fn endpoint) http.HandlerFunc {
 			return
 		}
 		p, ok := g.store.lookup(r.Context(), hash(key))
-		if !ok || p.Kind != kind {
+		if !ok || (kind != "device" && p.Kind != kind) {
 			fail(w, 401, "invalid key or scope")
 			return
 		}
@@ -75,6 +75,7 @@ func (g *Gateway) authorize(kind string, fn endpoint) http.HandlerFunc {
 }
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
+	g.pairRoutes(mux)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Agentum-Cloud-Access", "1")
 		respond(w, 200, map[string]bool{"ok": true})

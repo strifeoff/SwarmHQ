@@ -14,7 +14,7 @@ import (
 	"agentum/internal/core"
 	"agentum/internal/devloop"
 	"agentum/internal/foundation"
-	"agentum/internal/mesh"
+
 	"github.com/google/uuid"
 )
 
@@ -482,9 +482,9 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 		}
 		if r.Action == "develop" && r.ClientTools {
 			for _, agent := range existing.Team {
-				if _, _, cli := mesh.ClaudeTarget(agent.Model); cli {
-					if placement, found := cat.find(agent.Model); !found || !placement.Tools {
-						return "", agent.problem(denied, "проверьте доступность Claude Code и включите «Вызовы функций» у модели на узле")
+				if placement, found := cat.find(agent.Model); found && placement.IsDeveloperClient() {
+					if !placement.Tools {
+						return "", agent.problem(denied, "включите «Вызовы функций» у модели ChatGPT или Claude Code на узле")
 					}
 				}
 			}

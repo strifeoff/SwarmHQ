@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"strings"
 
+	"agentum/internal/core"
 	"agentum/internal/orchestr"
 )
 
 // chatRequest is the body of /api/chat. Attachments carries the files of the
 // question as data URLs; without them the body is exactly the prompt.
 type chatRequest struct {
+	Access      roleAccess
 	MCP         map[string]string
 	Slot        string       `json:"slot"`
 	Prompt      string       `json:"prompt"`
@@ -82,16 +84,33 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		_ = sw.send("warn", map[string]string{"name": warning.Name, "message": warning.Message})
 	}
 	var task *orchestr.Task
+	extras, roleErr := req.Access.tools()
+	if roleErr != nil || len(extras) > 0 && !s.project.Policy().AllowsInternetTool() {
+		msg := "Сетевые инструменты отключены политикой проекта"
+		if roleErr != nil {
+			msg = roleErr.Error()
+		}
+		_ = sw.send("error", map[string]string{"message": msg})
+		return
+	}
+	tools := core.NewToolRegistry()
 	if len(req.MCP) > 0 {
 		if s.foundation == nil || !s.project.Policy().AllowsInternetTool() {
 			_ = sw.send("error", map[string]string{"message": "MCP недоступен в этом проекте"})
 			return
 		}
-		tools, e := s.foundation.mcp.selected(req.MCP)
+		var e error
+		tools, e = s.foundation.mcp.selected(req.MCP)
 		if e != nil {
 			_ = sw.send("error", map[string]string{"message": "Выберите инструменты MCP заново"})
 			return
 		}
+	}
+	if err = registerRoleTools(tools, extras); err != nil {
+		_ = sw.send("error", map[string]string{"message": "Конфликт имён инструментов"})
+		return
+	}
+	if tools.Len() > 0 {
 		task, err = s.project.SpawnWithMCP(req.Slot, prepared.prompt, SourceChat, prepared.imageURLs(), tools)
 	} else {
 		task, err = s.project.SpawnWithImages(req.Slot, prepared.prompt, SourceChat, prepared.imageURLs())

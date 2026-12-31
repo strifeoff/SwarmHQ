@@ -230,7 +230,7 @@ func (c *Controller) applyCheck(id string, now time.Time, interval time.Duration
 			if strategy == "" && (o.Risk == "loop" || o.Risk == "stalled") {
 				strategy = alternate(t.Strategy)
 			}
-			if strategy != "" && len(j.Spec.MCP) == 0 && t.allocations() <= j.Team[t.Agent].Limits.Timing().Retries {
+			if strategy != "" && len(j.Spec.MCP) == 0 && j.Spec.RoleGrant == "" && t.allocations() <= j.Team[t.Agent].Limits.Timing().Retries {
 				if strategy == t.Strategy {
 					strategy = alternate(strategy)
 				}

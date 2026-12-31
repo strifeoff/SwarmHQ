@@ -544,7 +544,14 @@ button.ghost { background: transparent; }
 .chat-options {display:flex;flex-wrap:wrap;gap:6px}
 .chat-options button {padding:6px 10px;border-radius:12px;white-space:normal;text-align:left}
 .chat-options button:hover {border-color:var(--accent)}
-#mcp-consent-row {font-size:12px;color:var(--warn)}
+#integration-body .ssh-fields {display:grid;grid-template-columns: minmax(0,2fr) minmax(90px,1fr);gap:12px}
+#integration-body .ssh-fields input {display:block;margin-top:5px;width:100%;min-width:0}
+#integration-body .access-warning {color:var(--warn);line-height:1.55}
+.msg .generated-picture {display:grid;gap:8px;justify-items:start;margin:12px 0}
+.generated-picture img {max-width:100%;max-height:58vh;object-fit:contain;border-radius:12px}
+.generated-picture a {color:var(--accent)}
+#role-picker-modal .role-picker-item[id] {margin-top:7px}
+#ssh-consent-row,#mcp-consent-row {font-size:12px;color:var(--warn)}
 #integrations {background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:20px;width:min(620px,96vw);max-height:88vh;overflow:auto}
 #integrations::backdrop {background:rgba(0,0,0,.58)}
 .integration-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -819,6 +826,17 @@ button.primary:active { filter: brightness(.95); }
 #pane-network label { cursor: pointer; min-width: 0; }
 #pane-network input:not([type="checkbox"]), #pane-network select { width: 100%; min-width: 0; }
 #pane-network input[type="checkbox"] { accent-color: var(--accent); margin: 0 6px 0 0; vertical-align: middle; }
+#net-pair {border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel-2)}
+#net-pair summary,#net-manual summary {cursor:pointer;color:var(--accent);padding:9px 0}
+#net-pair [hidden],#net-manual[hidden]{display:none}
+.net-invite-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+.net-invite-row select {flex:1;min-width:145px}
+#net-invitation {background:var(--bg);border-radius:10px;padding:12px;margin:10px 0}
+#net-code {font-family:monospace;font-size:16px;letter-spacing:1px;color:var(--accent);overflow-wrap:anywhere;user-select:all}
+#net-members .net-row {border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}
+#net-members button{flex-shrink:0}
+#net-pair-note {font-size:12px;color:var(--accent);overflow-wrap:anywhere}
+#net-pair-note.error {color:var(--warn)}
 #pane-network .field, #net-connection { margin-top: 8px; }
 .net-info, .net-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .net-info { padding: 10px 12px; border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; }

@@ -239,6 +239,9 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			}
 			call.System += "\nЭтап возобновлён. До повторения операций проверь текущее состояние и уже созданные файлы. Сохрани результаты предыдущих исполнителей. Не повторяй завершённые действия."
 		}
+		if !attempt.FormatOnly && (t.Kind == "work" || t.Kind == "repair" || t.Kind == "plan" || t.Kind == "single") {
+			call.RoleGrant = j.Spec.RoleGrant
+		}
 		c.configureBlender(&j, t, &call)
 		c.configureClientWorkspace(j, *t, &call, attempt.FormatOnly)
 		call.ToolDigest = func(digest string) {
@@ -402,7 +405,7 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 			j.Reason = reason
 			t.State = "interrupted"
 		} else if t.allocations() <= j.Team[t.Agent].Limits.Timing().Retries &&
-			(t.pendingFormat() || !last.FormatOnly && len(j.Spec.MCP) == 0 && (reason == "strategy_changed" || reason == "first_token_timeout" || reason == "stream_idle" || reason == "timeout" || reason == "run_timeout" ||
+			(t.pendingFormat() || !last.FormatOnly && len(j.Spec.MCP) == 0 && j.Spec.RoleGrant == "" && (reason == "strategy_changed" || reason == "first_token_timeout" || reason == "stream_idle" || reason == "timeout" || reason == "run_timeout" ||
 				p.Class == "local" && reason == "provider_error")) {
 			if t.Kind == "work" && !t.pendingFormat() {
 				t.Strategy = alternate(t.Strategy)

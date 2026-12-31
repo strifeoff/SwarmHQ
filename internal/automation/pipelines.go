@@ -122,8 +122,8 @@ func routeAccess(spec Spec, a Agent, p Placement) error {
 		if !spec.External {
 			return a.problem(denied, "разрешите передачу данных выбранным моделям за пределами ПК")
 		}
-		if p.Class == "network" && len(spec.MCP) > 0 && !p.Tools {
-			return a.problem(denied, "для MCP включите «Вызовы функций» у этой модели на узле или уберите MCP из задания")
+		if p.Class == "network" && (len(spec.MCP) > 0 || spec.RoleGrant != "") && !p.Tools {
+			return a.problem(denied, "для инструментов команды включите «Вызовы функций» у этой модели на узле")
 		}
 		if spec.ReadTool {
 			return a.problem(denied, "read_snapshot доступен только на этом ПК. Отключите инструмент или смените модель")
@@ -179,6 +179,7 @@ func makeJob(spec Spec, team map[string]Agent, catalog Catalog, root, id string)
 		if err := routeAccess(spec, a, model); err != nil {
 			return Job{}, err
 		}
+		j.ClientToolsAvailable = j.ClientToolsAvailable || model.IsDeveloperClient()
 		j.Bindings[a.ID] = model.Binding
 	}
 	var err error

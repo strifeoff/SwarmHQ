@@ -4,6 +4,7 @@ import (
 	"agentum/internal/automation"
 	"agentum/internal/chatgptauth"
 	"agentum/internal/foundation"
+
 	"agentum/internal/network"
 	"agentum/internal/notify"
 	"agentum/internal/orchestr"
@@ -93,6 +94,7 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 		decoder.DisallowUnknownFields()
 		var input struct {
 			automation.Request
+			Access      roleAccess
 			Attachments []Attachment
 		}
 		if decoder.Decode(&input) != nil || decoder.Decode(&struct{}{}) != io.EOF {
@@ -131,8 +133,30 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 				cmd.Spec.Goal = "Изучи вложения и выполни задание из сообщения."
 			}
 		}
+		if cmd.Spec.RoleGrant != "" || cmd.Spec.ImageRun != "" {
+			foundationError(w, foundation.ErrInvalid)
+			return
+		}
+		extras, accessErr := input.Access.tools()
+		if accessErr != nil {
+			writeError(w, 400, accessErr.Error())
+			return
+		}
 		cmd.Key = r.Header.Get("Idempotency-Key")
+		var existingGrant bool
+		if len(extras) > 0 {
+			if cmd.Action != "start" || len(cmd.Spec.ChatRoles) == 0 {
+				foundationError(w, foundation.ErrInvalid)
+				return
+			}
+			cmd.Spec.RoleGrant = l.mcp.roleID(cmd.Key, input.Access)
+			cmd.Spec.ImageRun = input.Access.Image
+			_, existingGrant = l.mcp.roles.LoadOrStore(cmd.Spec.RoleGrant, extras)
+		}
 		id, err = a.Command(r.Context(), cmd)
+		if err != nil && cmd.Spec.RoleGrant != "" && !existingGrant {
+			l.mcp.roles.Delete(cmd.Spec.RoleGrant)
+		}
 		out = map[string]string{"id": id}
 	case id == "":
 		out, err = a.View(r.Context(), r.URL.Query().Get("catalog") == "1")

@@ -39,6 +39,7 @@ const (
 )
 
 type Placement struct {
+	ChatGPT                        bool
 	Ref                            string
 	Worker                         string
 	Class                          string // local (this PC), lan (direct), network (Gateway), cloud
@@ -70,6 +71,7 @@ type Runtime interface {
 	Execute(context.Context, Call, func(string)) (Reply, error)
 }
 type Call struct {
+	RoleGrant       string
 	ClientWorkspace *ClientWorkspace
 	AutoEffort      bool
 	Board           core.Tool
@@ -165,6 +167,8 @@ type Task struct {
 	Next                        time.Time
 }
 type Spec struct {
+	RoleGrant                            string            `json:",omitempty"`
+	ImageRun                             string            `json:",omitempty"`
 	Hybrid                               bool              `json:",omitempty"`
 	MCP                                  map[string]string `json:",omitempty"`
 	Mode, Pipeline, Goal, Lead, Strategy string
@@ -187,6 +191,7 @@ type Clarification struct {
 	Options  []string `json:"options,omitempty"`
 }
 type Job struct {
+	ClientToolsAvailable                                        bool                `json:",omitempty"`
 	Messages                                                    []TeamMessage       `json:",omitempty"`
 	BlenderPath                                                 string              `json:",omitempty"`
 	WebBuild, PreviewURL                                        string              `json:",omitempty"` // Only populated for the local chat view.

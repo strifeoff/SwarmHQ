@@ -103,6 +103,9 @@ func TestPersonalStreaming(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer secret-token" || r.URL.String() != resolver.ChatGPTBackendURL+"/responses" || json.Unmarshal(data, &body) != nil || body.Model != "demo" || !body.Stream || strings.Contains(string(data), "ag_client_") {
 			t.Error("wrong request")
 		}
+		if !strings.Contains(string(data), "read_file") {
+			t.Error("tool lost on way to ChatGPT")
+		}
 		rd, wr := io.Pipe()
 		go func() {
 			defer wr.Close()
@@ -112,6 +115,7 @@ func TestPersonalStreaming(t *testing.T) {
 			case <-ctx.Done():
 				return
 			}
+			fmt.Fprint(wr, "data: "+`{"type":"response.output_item.added","item":{"type":"function_call","id":"fc1","call_id":"call_1","name":"read_file"}}`+"\n\ndata: "+`{"type":"response.function_call_arguments.delta","item_id":"fc1","delta":"{\"path\":\"index.js\"}"}`+"\n\n")
 			fmt.Fprint(wr, "data: "+`{"type":"response.output_text.delta","delta":"two"}`+"\n\ndata: "+`{"type":"response.completed","response":{"usage":{"input_tokens":11,"output_tokens":2}}}`+"\n\n")
 		}()
 		return &http.Response{StatusCode: 200, Body: rd, Header: http.Header{"Content-Type": {"text/event-stream"}}}, nil
@@ -135,6 +139,10 @@ func TestPersonalStreaming(t *testing.T) {
 			t.Fatal(e)
 		}
 		if len(models) == 1 && models[0] == "pc1/"+model {
+			nodes, e := pc2.Nodes(ctx)
+			if e != nil || len(nodes) != 1 || len(nodes[0].Models) != 1 || nodes[0].Models[0].Specialty != "agentum-chatgpt" {
+				t.Fatal("missing ChatGPT marker", e)
+			}
 			break
 		}
 		if ctx.Err() != nil {
@@ -149,8 +157,13 @@ func TestPersonalStreaming(t *testing.T) {
 	if _, e := pc2.Chat(ctx, "Network/pc1/ChatGPT/extra", msg); e == nil || count.Load() != 0 {
 		t.Fatal("unselected model called")
 	}
-	var text string
-	err = pc2.ChatStream(ctx, ref, msg, nil, func(ev core.StreamEvent) error {
+	var text, toolName, toolArgs string
+	tools := []core.ToolSpec{{Type: "function", Function: core.FunctionSpec{Name: "read_file", Description: "Read a project file", Parameters: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]string{"type": "string"}}}}}}
+	err = pc2.ChatStream(ctx, ref, msg, tools, func(ev core.StreamEvent) error {
+		if ev.Kind == core.EventToolCall {
+			toolName += ev.Name
+			toolArgs += ev.Arguments
+		}
 		if ev.Text == "one" && text == "" {
 			close(first)
 		}
@@ -159,6 +172,9 @@ func TestPersonalStreaming(t *testing.T) {
 	})
 	if err != nil || text != "onetwo" || count.Load() != 1 {
 		t.Fatalf("stream: %q %v", text, err)
+	}
+	if toolName != "read_file" || toolArgs != `{"path":"index.js"}` {
+		t.Fatal("missing tool call", toolName, toolArgs)
 	}
 	rows := host.View(ctx).CloudUsage
 	if len(rows) != 1 || rows[0].Input != 11 || rows[0].Output != 2 || rows[0].Cost != 0 {

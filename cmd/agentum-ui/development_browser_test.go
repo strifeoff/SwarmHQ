@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,18 +22,28 @@ import (
 // No external model or npm registry. A real npm file dependency is installed,
 // the first test fails, the second run catches a browser error, the third passes.
 func TestDevelopmentBrowser(t *testing.T) {
-	runDevelopmentBrowser(t, false, false)
+	runDevelopmentBrowser(t, false, "")
 }
 
 func TestRecoveryBrowser(t *testing.T) {
-	runDevelopmentBrowser(t, true, false)
+	runDevelopmentBrowser(t, true, "")
 }
 
 func TestClaudeDevelopmentBrowser(t *testing.T) {
-	runDevelopmentBrowser(t, false, true)
+	runDevelopmentBrowser(t, false, "ClaudeCode/sonnet")
 }
 
-func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
+func TestChatGPTDevelopmentBrowser(t *testing.T) {
+	runDevelopmentBrowser(t, false, "MyGPT/demo")
+}
+
+func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
+	clientTools := model != ""
+	chatGPT := model == "MyGPT/demo"
+	specialty := ""
+	if chatGPT {
+		specialty = "agentum-chatgpt"
+	}
 	browser := os.Getenv("AGENTUM_TEST_BROWSER")
 	if browser == "" {
 		t.Skip("set AGENTUM_TEST_BROWSER for browser integration")
@@ -43,12 +55,12 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 	var fix atomic.Int32
 	var plans, workers, reviews, formats atomic.Int32
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if claude && r.URL.Path == "/api/nodes" {
-			fmt.Fprint(w, `[{"id":"pc1","name":"PC1","limit":1,"online":true,"models":[{"id":"ClaudeCode/sonnet","tools":true,"cloud":true}]}]`)
+		if clientTools && r.URL.Path == "/api/nodes" {
+			fmt.Fprintf(w, `[{"id":"pc1","name":"PC1","limit":1,"online":true,"models":[{"id":%q,"specialty":%q,"tools":true,"cloud":true}]}]`, model, specialty)
 			return
 		}
-		if claude && r.Method == "GET" {
-			fmt.Fprint(w, `{"data":[{"id":"pc1/ClaudeCode/sonnet"}]}`)
+		if clientTools && r.Method == "GET" {
+			fmt.Fprintf(w, `{"data":[{"id":%q}]}`, "pc1/"+model)
 			return
 		}
 		if r.Method == "GET" {
@@ -70,10 +82,21 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 		var reply string
 		switch {
 		case strings.Contains(sys, "Ты Прораб"):
+			if chatGPT {
+				found := false
+				for _, tool := range in.Tools {
+					if tool.Function.Name == "ssh_command" {
+						found = true
+					}
+				}
+				if !found {
+					t.Error("missing SSH on plan")
+				}
+			}
 			plans.Add(1)
 			reply = `{"summary":"Тест проекта","question":"","tasks":[{"id":"app","agent":"chat-0","prompt":"Создать приложение","depends":[],"priority":1,"criteria":"Работает"}]}`
 		case strings.Contains(sys, "Выполни указанное поручение"):
-			if claude {
+			if clientTools {
 				names := map[string]bool{}
 				for _, tool := range in.Tools {
 					names[tool.Function.Name] = true
@@ -166,14 +189,14 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 		"roles.json":           `{"version":1,"roles":[{"name":"Прораб","model":"test/demo","main":true}]}`,
 		"index.html":           "untouched",
 	} {
-		if claude && name == "roles.json" {
-			body = strings.ReplaceAll(body, "test/demo", "Network/pc1/ClaudeCode/sonnet")
+		if clientTools && name == "roles.json" {
+			body = strings.ReplaceAll(body, "test/demo", "Network/pc1/"+model)
 		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if claude {
+	if clientTools {
 		conf := fmt.Sprintf(`{"mode":"client","url":%q,"clientKey":"ag_client_test","device":"test","limit":1,"routing":{"max":1,"preference":"баланс"}}`, host.URL)
 		if err := os.WriteFile(filepath.Join(dir, ".agentum", "network.json"), []byte(conf), 0600); err != nil {
 			t.Fatal(err)
@@ -206,7 +229,12 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 	if err := chromedp.Do(test, chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.Click(css(`label:has(input[value=developer]) span`))); err != nil {
 		t.Fatal(err)
 	}
-	if claude {
+	if chatGPT {
+		if err := chromedp.Do(test, chromedp.Click(css("#roles .add")), chromedp.WaitVisible(css("#role-image")), chromedp.Click(css("#role-ssh")), chromedp.SendKeys(css(".ssh-fields input[placeholder='server.example.org']"), "example.invalid"), chromedp.SendKeys(css(".ssh-fields input[placeholder='deploy']"), "tester"), chromedp.Click(css("#integration-body button.primary")), chromedp.Click(css("#ssh-consent"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if clientTools {
 		if err := chromedp.Do(test, chromedp.Click(css("#chat-external"))); err != nil {
 			t.Fatal(err)
 		}
@@ -217,10 +245,15 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 		detail, _ := chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('#status')?.textContent + ' / ' + document.querySelector('.chat-run-state')?.textContent`))
 		t.Fatal("plan", err, detail)
 	}
+	if chatGPT {
+		if checked, e := chromedp.Run(test, chromedp.Evaluate[bool](`document.querySelector("#ssh-consent").checked`)); e != nil || checked {
+			t.Fatal("SSH consent reused", e)
+		}
+	}
 	if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-dev-*")); len(matches) > 0 {
 		t.Fatal("ran before approval")
 	}
-	if claude {
+	if clientTools {
 		if matches, _ := filepath.Glob(filepath.Join(dir, "Agentum-worker-*")); len(matches) > 0 {
 			t.Fatal("worker ran before consent")
 		}
@@ -245,6 +278,35 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 	} else if err := chromedp.Do(test, chromedp.Click(css(".dev-allow button"))); err != nil {
 		t.Fatal(err)
 	}
+	if chatGPT {
+		// Use the real authenticated download route and CSP, without consuming
+		// a subscription or relying on a local Codex installation.
+		base, err := os.UserConfigDir()
+		if err != nil || !strings.HasPrefix(base, dir) {
+			t.Fatal("unexpected fixture profile", base, err)
+		}
+		images := filepath.Join(base, "Agentum", "images")
+		if err = os.MkdirAll(images, 0700); err != nil {
+			t.Fatal(err)
+		}
+		file, e := os.Create(filepath.Join(images, "11111111-2222-4333-8444-555555555555.png"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		e = png.Encode(file, image.NewRGBA(image.Rect(0, 0, 20, 20)))
+		file.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = chromedp.Run(test, chromedp.Evaluate[bool](`void window.chatWorkflow.picture({el:document.querySelector('.msg'),imageRun:'11111111-2222-4333-8444-555555555555'});true`)); e != nil {
+			t.Fatal(e)
+		}
+		imgCtx, stopImage := context.WithTimeout(test, 4*time.Second)
+		defer stopImage()
+		if e = chromedp.Do(imgCtx, chromedp.WaitVisible(css(".generated-picture img"))); e != nil {
+			t.Fatal(e)
+		}
+	}
 	var status string
 	for i := 0; i < 95; i++ {
 		time.Sleep(500 * time.Millisecond)
@@ -253,7 +315,7 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 			break
 		}
 	}
-	if claude {
+	if clientTools {
 		if contents, err := os.ReadFile(filepath.Join(dir, "index.js")); err == nil {
 			t.Fatal("modified original", len(contents))
 		}
@@ -302,7 +364,7 @@ func runDevelopmentBrowser(t *testing.T, recoverReview, claude bool) {
 	if err := chromedp.Do(test, chromedp.Click(css(".run-files .run-file-controls button")), chromedp.WaitVisible(css(".run-file-status.saved"))); err != nil {
 		t.Fatal(err)
 	}
-	if claude {
+	if clientTools {
 		if files, _ := filepath.Glob(filepath.Join(dir, "Agentum-result-*/index.js")); len(files) != 1 {
 			t.Fatal("missing tool writes in export")
 		}

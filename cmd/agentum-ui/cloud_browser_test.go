@@ -1,10 +1,10 @@
 package main
 
 import (
+	"agentum/internal/gateway"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -27,13 +27,20 @@ func TestCloudBrowser(t *testing.T) {
 		t.Setenv(key, dir)
 	}
 	t.Setenv("AGENTUM_CLOUD_TEST_KEY", "private-fake-key")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/node/next" {
-			<-r.Context().Done()
-			return
-		}
-		fmt.Fprint(w, `{"id":"test","cloudAccess":true}`)
-	}))
+	store, err := gateway.Open(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	primary := gateway.Principal{Kind: "node", ID: "test", Group: "home"}
+	nodeKey, err := store.Change(primary, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.SetOwner(primary); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(gateway.New(store).Handler())
 	defer server.Close()
 	if err := os.MkdirAll(filepath.Join(dir, ".agentum"), 0700); err != nil {
 		t.Fatal(err)
@@ -50,7 +57,7 @@ func TestCloudBrowser(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(fmt.Sprintf(`{"providers":[{"name":"Cloud","apiKeyEnv":"AGENTUM_CLOUD_TEST_KEY","endpoint":"https://cloud.invalid/v1","models":%s},{"name":"ChatGPT","auth":"chatgpt","models":["demo"]}]}`, models)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	conf := fmt.Sprintf(`{"mode":"node","url":%q,"nodeKey":"ag_node_test","device":"test","limit":1,"routing":{"max":1,"preference":"баланс"}}`, server.URL)
+	conf := fmt.Sprintf(`{"mode":"node","url":%q,"nodeKey":%q,"device":"test","limit":1,"routing":{"max":1,"preference":"баланс"}}`, server.URL, nodeKey)
 	networkFile := filepath.Join(dir, ".agentum", "network.json")
 	if err := os.WriteFile(networkFile, []byte(conf), 0600); err != nil {
 		t.Fatal(err)
@@ -104,6 +111,8 @@ func TestCloudBrowser(t *testing.T) {
 	  if(!msg.text.endsWith('list_nodes\nAnswer!'))throw Error('tool separator');return {};
 	})()`))
 	step("settings", chromedp.WaitVisible(css("#settings-open")), chromedp.Click(css("#settings-open")), chromedp.WaitVisible(css("#tab-network")), chromedp.Click(css("#tab-network")), chromedp.WaitVisible(css("#net-cloud-search")))
+	step("invite device", chromedp.WaitVisible(css("#net-invite")), chromedp.Click(css("#net-invite")), chromedp.WaitVisible(css("#net-code")), poll("document.querySelector('#net-code').textContent.startsWith('AGTM-')"))
+	step("cancel invitation", chromedp.Click(css("#net-cancel")), chromedp.WaitNotVisible(css("#net-code")))
 	step("Claude client tools", chromedp.WaitReady(css("#net-cloud-list .net-share")), chromedp.Evaluate[chromedp.Void](`(() => {
 	  const saved=cloudView;
 	  drawCloud({...saved,claudeInstalled:true,personalModels:[{id:'ClaudeCode/sonnet',tools:true,cloud:true}]});

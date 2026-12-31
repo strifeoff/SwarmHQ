@@ -18,7 +18,8 @@ import (
 )
 
 type Gateway struct {
-	store *Store
+	pairing pairing
+	store   *Store
 	// Foreman is an explicitly selected node/provider/model. Each group can only use its own nodes.
 	Foreman string
 	mu      sync.Mutex

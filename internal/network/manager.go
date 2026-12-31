@@ -53,10 +53,13 @@ func (c Config) Client() bool  { return c.Mode == "client" || c.Mode == "mixed" 
 func (c Config) Hosting() bool { return c.Mode == "node" || c.Mode == "mixed" }
 
 type saved struct {
+	PairedID string `json:"pairedId,omitempty"`
+	Vault    string `json:"vault,omitempty"`
 	Config
 	Bindings map[string]string `json:"bindings"`
 }
 type State struct {
+	PairedID        string       `json:"pairedId,omitempty"`
 	ClaudeInstalled bool         `json:"claudeInstalled,omitempty"`
 	PersonalModels  []mesh.Model `json:"personalModels,omitempty"`
 	PersonalNote    string       `json:"personalNote,omitempty"`
@@ -107,6 +110,16 @@ func New(dir string, s *resolver.Settings, r *providers.Registry, key func(strin
 	if err != nil || json.Unmarshal(data, &cfg) != nil {
 		m.diagnostic = "Не удалось прочитать network.json. Сеть отключена"
 		return m
+	}
+	if cfg.Vault != "" || cfg.PairedID != "" {
+		if err = restorePair(&cfg); err != nil {
+			m.diagnostic = err.Error()
+			cfg.Mode = "local"
+			cfg.ClientKey = ""
+			cfg.NodeKey = ""
+			m.conf = cfg
+			return m
+		}
 	}
 	if err = m.validate(&cfg, false); err != nil {
 		m.diagnostic = err.Error()
@@ -207,8 +220,7 @@ func (m *Manager) validate(s *saved, bind bool) error {
 	if !s.Hosting() && !s.Client() {
 		return errors.New("неизвестный режим сети")
 	}
-	u, err := url.Parse(s.URL)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || strings.ContainsAny(s.URL, "?#") || !(u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname())) {
+	if !gatewayURL(s.URL) {
 		return errors.New("укажите HTTPS-адрес Gateway без /v1. HTTP допускается только для локального теста")
 	}
 	if s.Client() && s.ClientKey == "" || s.Hosting() && s.NodeKey == "" {
@@ -279,7 +291,10 @@ func (m *Manager) prepare(c Config) (saved, error) {
 	}
 	// Validation fills provider metadata. Never mutate a live worker's shares.
 	c.Cloud = append([]CloudShare(nil), c.Cloud...)
-	cfg := saved{Config: c, Bindings: map[string]string{}}
+	if old.PairedID != "" && (old.URL != c.URL || old.NodeKey != c.NodeKey || old.ClientKey != c.ClientKey) {
+		return saved{}, errors.New("для смены сети используйте новый код подключения")
+	}
+	cfg := saved{Config: c, Bindings: map[string]string{}, PairedID: old.PairedID, Vault: old.Vault}
 	return cfg, m.validate(&cfg, true)
 }
 func (m *Manager) Test(ctx context.Context, c Config) error {
@@ -326,7 +341,15 @@ func (m *Manager) Save(c Config) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	return m.persist(cfg)
+}
+func (m *Manager) persist(cfg saved) error {
+	disk := cfg
+	if disk.Vault != "" {
+		disk.ClientKey = ""
+		disk.NodeKey = ""
+	}
+	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -392,7 +415,7 @@ func (m *Manager) start(cfg saved) {
 func (m *Manager) View(ctx context.Context) State {
 	m.mu.RLock()
 	c := m.conf.Config
-	state := State{Config: c, Self: m.self, Status: m.status, Error: m.diagnostic, HasClient: c.ClientKey != "", HasNode: c.NodeKey != ""}
+	state := State{PairedID: m.conf.PairedID, Config: c, Self: m.self, Status: m.status, Error: m.diagnostic, HasClient: c.ClientKey != "", HasNode: c.NodeKey != ""}
 	m.mu.RUnlock()
 	state.Config.ClientKey = ""
 	state.Config.NodeKey = ""

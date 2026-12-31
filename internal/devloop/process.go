@@ -39,6 +39,9 @@ type runner struct {
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 var sensitive = regexp.MustCompile(`(?i)(bearer\s+|(?:token|secret|password|api[_-]?key)\s*[:=]\s*["']?|://[^/\s:]+:)[^@\s"',;]+|(?:sk-|ghp_|github_pat_)[a-zA-Z0-9_-]{10,}`)
 
+// CleanToolOutput removes common credential values and terminal escape sequences.
+func CleanToolOutput(body string) string { return clean(body, "\x00") }
+
 func clean(body, dir string) string {
 	body = strings.ToValidUTF8(body, "")
 	body = strings.ReplaceAll(body, dir, ".")

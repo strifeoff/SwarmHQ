@@ -45,6 +45,12 @@ func TestClientWorkspaceConsent(t *testing.T) {
 	p.Tools = true
 	p.Ref = "Network/pc1/Other/sonnet"
 	check(false, "work", false)
+	p.Ref, p.ChatGPT = "Network/pc1/MyGPT/gpt-5", true
+	check(true, "work", false)
+	p.Ref, p.Class = "MyGPT/gpt-5", "cloud"
+	check(true, "repair", false)
+	j.Spec.External = false
+	check(false, "repair", false)
 	if _, err := os.Stat(filepath.Join(c.root, "src")); !os.IsNotExist(err) {
 		t.Fatal("unexpected files")
 	}

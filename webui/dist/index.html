@@ -56,6 +56,7 @@
         <button id="operator-link" type="button" hidden>Подключить бота</button>
         <label id="chat-hybrid-row" hidden title="Для новых заданий. Общая доска, передача свободных поручений, выбор уровня рассуждений и взаимопроверка. Проверка требует дополнительных запросов."><input id="chat-hybrid" type="checkbox" checked> Гибридная команда</label>
         <label id="chat-facts-row" hidden><input id="chat-facts" type="checkbox"> Передать команде до 20 подтверждённых записей доски знаний</label>
+        <label id="ssh-consent-row" hidden><input id="ssh-consent" type="checkbox"> <span id="ssh-summary"></span></label>
         <label id="mcp-consent-row" hidden><input id="mcp-consent" type="checkbox"> Разрешаю команде вызовы MCP в этом запросе</label>
         <label id="chat-external-row" hidden><input type="checkbox" id="chat-external"> Разрешаю отправку данных моделям вне этого ПК</label>
       </div>
@@ -251,6 +252,36 @@
           <div id="pane-network" class="hidden">
             <div class="net-info"><span id="net-status" role="status">Загрузка…</span><button class="ghost hidden" id="net-pause" type="button">Приостановить</button></div>
             <div id="net-problem" role="alert"></div>
+            <section id="net-pair" class="net-section">
+              <div class="net-row"><strong>Устройства сети</strong><span class="muted" id="net-identity"></span></div>
+              <details id="net-join-form">
+                <summary>Подключиться по коду</summary>
+                <div class="net-grid">
+                  <label class="field"><span class="field-label">Адрес Gateway</span><input id="net-join-url" type="url" autocomplete="off" placeholder="Адрес сервера HTTPS"></label>
+                  <label class="field"><span class="field-label">Имя этого устройства</span><input id="net-join-name" maxlength="64" autocomplete="off"></label>
+                  <label class="field"><span class="field-label">Код приглашения</span><input id="net-join-code" maxlength="64" autocomplete="off" spellcheck="false" placeholder="AGTM-XXXX-XXXX-XXXX-XXXX"></label>
+                  <label class="field"><span class="field-label">Режим подключения</span><select id="net-join-mode"><option value="node">Узел</option><option value="client">Клиент</option><option value="mixed">Смешанный</option></select></label>
+                </div>
+                <p class="set-help">Проверьте адрес сервера. По умолчанию ни одна модель не публикуется. Выберите ресурсы после подключения.</p>
+                <button type="button" class="primary" id="net-join">Подключиться</button>
+              </details>
+              <div id="net-owner" hidden>
+                <div class="net-invite-row">
+                  <select id="net-invite-mode" aria-label="Права нового устройства">
+                    <option value="node">Только узел</option><option value="client">Только клиент</option><option value="mixed">Узел и клиент</option>
+                  </select>
+                  <button type="button" class="primary" id="net-invite">+ Добавить устройство</button>
+                </div>
+                <p class="muted set-help">Один код на 10 минут. Новый код отменяет предыдущий. Передавайте код только доверенному устройству. Клиенты видят опубликованные локальные модели группы.</p>
+                <section id="net-invitation" hidden>
+                  <strong id="net-code"></strong>
+                  <div class="net-invite-row"><span id="net-expires"></span><button type="button" id="net-copy">Скопировать код</button><button type="button" id="net-cancel">Отменить код</button></div>
+                </section>
+                <div id="net-members"></div>
+              </div>
+              <datalist id="net-client-options"></datalist>
+              <div id="net-pair-note" role="status"></div>
+            </section>
             <div class="net-section">
               <label class="field"><span class="field-label">Режим работы</span>
                 <select id="net-mode">
@@ -263,10 +294,10 @@
               <p id="net-intro" class="muted set-help">В локальном режиме Agentum не связывается с Gateway. Настроенные в приложении провайдеры по-прежнему доступны напрямую.</p>
               <div id="net-connection" class="hidden">
                 <label class="field"><span class="field-label">Адрес Gateway без /v1</span><input id="net-url" type="url" autocomplete="off" placeholder="адрес сервера HTTPS"></label>
-                <div class="net-grid">
+                <details id="net-manual"><summary>Ручное подключение по ключам</summary><div class="net-grid">
                   <label id="net-client-field" class="field"><span class="field-label">Ключ клиента</span><input id="net-client-key" type="password" autocomplete="new-password"></label>
                   <label id="net-node-field" class="field"><span class="field-label">Ключ узла</span><input id="net-node-key" type="password" autocomplete="new-password"></label>
-                </div>
+                </div></details>
                 <p class="net-warning">Текст и вложения видят сервер и владелец выбранного узла. Используйте доверенную группу. Сетевые ключи сохраняются на этом ПК.</p>
                 <button type="button" class="ghost" id="net-test">Проверить соединение</button>
               </div>
@@ -290,13 +321,14 @@
               <button type="button" class="ghost" id="net-discover">Найти локальные модели</button>
               <div class="muted" id="net-found"></div>
               <div id="net-shares"></div>
+              <p class="muted set-help">Отмеченные локальные модели доступны всем клиентам группы. Подписки и API открываются только указанным клиентам после применения доступа.</p>
               <section id="net-cloud" aria-labelledby="net-cloud-title">
                 <div class="net-info">
                   <strong id="net-cloud-title">Облачные модели</strong>
                   <span class="muted" id="net-cloud-count"></span>
                 </div>
                 <p class="set-help">Запросы оплачивает владелец API-ключа. Клиенту доступны только выбранные модели. Запрос и вложения получит также облачный провайдер.</p>
-                <p class="muted set-help">Укажите ID из команды выдачи клиентского ключа, например pc2. Лимит на каждую пару «клиент и модель» включает вход и выход за календарный месяц по UTC. Ноль означает без ограничений.</p>
+                <p class="muted set-help">Выберите ID клиента из списка или введите вручную. Лимит на каждую пару «клиент и модель» включает вход и выход за календарный месяц по UTC. Ноль означает без ограничений.</p>
                 <div class="muted" id="net-cloud-notes"></div>
                 <input type="search" id="net-cloud-search" placeholder="Поиск по провайдеру или модели" aria-label="Поиск облачных моделей">
                 <div id="net-cloud-list"></div>
@@ -309,7 +341,7 @@
                   <label class="net-check"><input id="net-personal-on" type="checkbox"> Разрешить доступ с моего второго ПК</label>
                   <div id="net-personal-settings" hidden>
                     <label class="field"><span class="field-label">ID клиента второго ПК</span>
-                      <input id="net-personal-id" type="text" autocomplete="off" placeholder="pc2" spellcheck="false">
+                      <input id="net-personal-id" list="net-client-options" type="text" autocomplete="off" placeholder="pc2" spellcheck="false">
                     </label>
                     <p class="muted set-help">Укажите один ID. Доступ получит любой, у кого есть ключ этого клиента. Храните ключ только на своём устройстве.</p>
                     <div id="net-personal-list"></div>
@@ -482,6 +514,8 @@
     <h2 id="role-picker-title">Мои роли</h2>
     <p class="muted">Выберите роль, чтобы добавить её в чат, или создайте новую. Библиотека хранит все роли, которые вы когда-либо создавали, даже те, что уже убраны из чата.</p>
     <div id="role-picker-list" class="role-picker-list"></div>
+    <button id="role-image" type="button" class="role-picker-item">Генератор изображений · Подписка ChatGPT</button>
+    <button id="role-ssh" type="button" class="role-picker-item">SSH · Команды на сервере</button>
     <button id="role-mcp" type="button" class="role-picker-item">MCP · Подключить инструменты для команды</button>
     <div class="modal-actions">
       <button id="role-picker-new" type="button" class="primary">Создать новую роль</button>

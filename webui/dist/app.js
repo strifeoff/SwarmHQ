@@ -2976,6 +2976,7 @@ function messageNode(item) {
   item.el = box;
   if (item.kind==="answer" && item.text && !item.streaming) renderChatText(body,item.text);
   if (item.job) window.chatWorkflow?.mount(item,box);
+  else if(item.imageRun&&!item.streaming) window.chatWorkflow?.picture(item);
   return box;
 }
 
@@ -3050,6 +3051,8 @@ async function ask(prompt, attachments) {
   // thread; the answer that streams in follows only while the reader stays.
   addMessage("user", state.main, prompt, true, attachments);
   const answer = addMessage("answer", state.main, "");
+  const access=window.chatWorkflow?.takeAccess();
+  if(access?.Image) answer.imageRun=access.Image;
   Object.defineProperty(answer,"streaming",{value:true,writable:true});
   state.abort = new AbortController();
   try {
@@ -3058,7 +3061,7 @@ async function ask(prompt, attachments) {
       headers: { "Content-Type": "application/json", "X-Agentum-Token": token },
       // The attachments join the existing chat body as one more field; the
       // prompt stays the field the server has always read.
-      body: JSON.stringify({prompt,attachments:attachments?.length?attachments:undefined,MCP:window.chatWorkflow?.takeTools()}),
+      body: JSON.stringify({prompt,attachments:attachments?.length?attachments:undefined,Access:access,MCP:window.chatWorkflow?.takeTools()}),
       signal: state.abort.signal,
     });
     if (!response.ok) {
@@ -3075,6 +3078,7 @@ async function ask(prompt, attachments) {
     }
   } finally {
     answer.streaming=false;
+    if(answer.imageRun)window.chatWorkflow?.picture(answer);
     if(answer.kind==="answer")renderChatText(answer.el?.querySelector(".msg-body"),answer.text);
     state.abort = null;
     state.taskID = "";

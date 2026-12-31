@@ -6,6 +6,20 @@ import (
 	"agentum/internal/network"
 )
 
+func (s *Server) networkPair(w http.ResponseWriter, r *http.Request) {
+	var a network.PairAction
+	if !decodeJSON(w, r, &a) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	result, err := s.network.Pair(r.Context(), r.PathValue("op"), a)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, result)
+}
+
 func (s *Server) networkState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.network.View(r.Context()))
 }

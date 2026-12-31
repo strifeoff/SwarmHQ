@@ -23,6 +23,7 @@ func main() {
 	dir := flag.String("state", ".gateway", "private storage if AGENTUM_DATABASE_URL is unset")
 	group := flag.String("group", "default", "isolated sharing group")
 	kind := flag.String("kind", "", "client or node")
+	owner := flag.String("owner", "", "designate an existing scoped key as pairing administrator")
 	issue := flag.String("issue", "", "create/rotate a scoped key and print it once")
 	revoke := flag.String("revoke", "", "revoke a client/node ID")
 	foreman := flag.String("foreman", "", "optional model for /v1 orchestrator (node/provider/model)")
@@ -48,6 +49,16 @@ func main() {
 		log.Fatal(err)
 	}
 	defer s.Close()
+	if *owner != "" {
+		if *issue != "" || *revoke != "" {
+			log.Fatal("only one operation at a time")
+		}
+		if err := s.SetOwner(gateway.Principal{Group: *group, Kind: *kind, ID: *owner}); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("Pairing administrator configured")
+		return
+	}
 	if *issue != "" || *revoke != "" {
 		if *issue != "" && *revoke != "" {
 			log.Fatal("only one operation at a time")

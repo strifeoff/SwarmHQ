@@ -169,6 +169,9 @@ func (m *Manager) offers(shares []CloudShare) ([]mesh.CloudOffer, error) {
 			continue
 		}
 		offer := mesh.CloudOffer{Model: s.Model}
+		if s.Personal && !strings.HasPrefix(s.Model.ID, claudePrefix) {
+			offer.Model.Specialty = "agentum-chatgpt"
+		}
 		for _, g := range s.Clients {
 			if g.Monthly == 0 || used[[2]string{s.Model.ID, g.ID}] < g.Monthly {
 				offer.Clients = append(offer.Clients, g.ID)

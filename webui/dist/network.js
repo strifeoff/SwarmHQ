@@ -24,12 +24,133 @@ async function addNetworkProvider(list) {
 
 function stopNetworkView() {
   netGeneration++;
+  clearPairing();
   clearTimeout(netTimer);
   netField("client-key").value = "";
   netField("node-key").value = "";
   netConfig = null;
   cloudView = null;
 }
+
+let pairTimer, pairDeadline=0, pairHasKeys=false, pairGeneration=0, pairList="", pairNext=0;
+function pairNote(text, bad=false){
+  const n=netField("pair-note");n.textContent=text;n.classList.toggle("error",bad);
+}
+function removeCode(){
+  clearInterval(pairTimer);pairDeadline=0;
+  netField("invitation").hidden=true;
+  netField("code").textContent="";
+}
+function clearPairing(){
+  removeCode();pairGeneration++;pairNext=0;pairList="";pairHasKeys=false;
+  netField("join-code").value="";
+  netField("identity").textContent="";
+  netField("members").replaceChildren();
+  netField("client-options").replaceChildren();
+  netField("owner").hidden=true;netField("join-form").hidden=false;pairNote("");
+}
+function fillPairing(data){
+  pairHasKeys=data.hasClient||data.hasNode||!!data.pairedId;
+  netField("join-form").open=!pairHasKeys;
+  netField("join-url").value=data.config.url||"https://static-page.ru";
+  netField("join-name").value=data.config.device||"";
+  netField("manual").hidden=!!data.pairedId;
+  netField("url").readOnly=!!data.pairedId;
+  netField("identity").textContent=data.pairedId||"";
+  for(const opt of netField("mode").options){
+    opt.disabled=!!data.pairedId && ((["client","mixed"].includes(opt.value)&&!data.hasClient)||(["node","mixed"].includes(opt.value)&&!data.hasNode));
+  }
+}
+function pairCall(op,body={}){
+  return api("/api/network/pair/"+op,{method:"POST",body});
+}
+async function refreshPairing(generation,force=false){
+  if(!force&&Date.now()<pairNext)return;
+  pairNext=Date.now()+(pairDeadline?3500:12000);
+  const seq=++pairGeneration,code=netField("code").textContent;
+  try{
+    const info=await pairCall("list",{code});
+    if(generation!==netGeneration||seq!==pairGeneration)return;
+    netField("identity").textContent=(info.owner?"Владелец · ":"ID · ")+info.id;
+    netField("owner").hidden=!info.owner;
+    netField("join-form").hidden=!!info.owner;
+    if(code&&code===netField("code").textContent&&!info.seconds){removeCode();pairNote("Код использован или больше не действует.")}
+    const stamp=JSON.stringify(info.devices||[]);
+    if(stamp===pairList)return;
+    pairList=stamp;
+    const members=netField("members"),choices=netField("client-options");
+    members.replaceChildren();choices.replaceChildren();
+    for(const device of info.devices||[]){
+      if(device.client){
+        const option=node("option");option.value=device.id;option.label=device.name||device.id;choices.append(option);
+      }
+      if(!info.owner)continue;
+      const title=device.name?device.name+" · "+device.id:device.id;
+      const row=node("div","net-row"),label=node("div");
+      const mode=device.node?(device.client?"Смешанный":"Узел"):"Клиент";
+      label.append(node("strong","",title),node("div","muted",mode+(device.id===info.id?" · Этот ПК":"")));
+      row.append(label);
+      if(device.paired&&device.id!==info.id){
+        const revoke=node("button","ghost","Отозвать");revoke.type="button";
+        revoke.onclick=async()=>{
+          if(!await confirmDialog("Устройство "+title+" потеряет доступ к этой сети. Для повторного входа потребуется новый код.","Отозвать доступ?"))return;
+          if(generation===netGeneration)pairAction("revoke",{id:device.id});
+        };
+        row.append(revoke);
+      }
+      members.append(row);
+    }
+  }catch(e){
+    if(generation===netGeneration&&seq===pairGeneration){
+      netField("owner").hidden=true;
+      netField("identity").textContent=e.message;
+    }
+  }
+}
+async function pairAction(op,body){
+  const generation=netGeneration,pane=el("pane-network");
+  pane.inert=true;pairGeneration++;
+  try{
+    if(op==="join")clearTimeout(netAutosave);
+    await netWrites;
+    if(generation!==netGeneration)return;
+    const info=await pairCall(op,body);
+    if(generation!==netGeneration)return;
+    if(op==="join"){
+      openNetwork();
+      pairNote("Подключено · "+info.id+(body.mode==="client"?"":". Выберите модели в «Мои ресурсы»."));
+      return;
+    }
+    if(op==="invite"){
+      removeCode();
+      netField("code").textContent=info.code;
+      netField("invitation").hidden=false;
+      pairDeadline=Date.now()+info.seconds*1000;
+      const tick=()=>{
+        const s=Math.ceil((pairDeadline-Date.now())/1000);
+        if(s<=0){removeCode();pairNote("Срок действия кода истёк.");return}
+        netField("expires").textContent=({node:"Узел",client:"Клиент",mixed:"Узел и клиент"}[body.mode])+" · "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
+      };
+      tick();pairTimer=setInterval(tick,1000);pairNote("");
+    }else if(op==="cancel"){removeCode();pairNote("Код отменён.")}
+    else pairNote("Доступ отозван.");
+    await refreshPairing(generation,true);
+  }catch(e){if(generation===netGeneration)pairNote(e.message,true)}
+  finally{pane.inert=false}
+}
+netField("join").onclick=async()=>{
+  if(!netConfig)return;
+  const generation=netGeneration,body={replace:pairHasKeys,url:netField("join-url").value.trim(),mode:netField("join-mode").value,
+    name:netField("join-name").value.trim(),code:netField("join-code").value.trim()};
+  if(body.replace&&!await confirmDialog("Заменить текущее подключение к сети? На этом ПК прежние ключи сети и выбор ресурсов будут заменены. Доступ старого устройства на Gateway отзывается отдельно.","Подключить другую сеть"))return;
+  if(generation===netGeneration)pairAction("join",body);
+};
+netField("invite").onclick=()=>pairAction("invite",{mode:netField("invite-mode").value});
+netField("cancel").onclick=()=>pairAction("cancel",{code:netField("code").textContent});
+netField("copy").onclick=async()=>{
+  try{await navigator.clipboard.writeText(netField("code").textContent);pairNote("Код скопирован.")}
+  catch{pairNote("Выделите и скопируйте код вручную.",true)}
+};
 
 function netLayout() {
   const mode = netField("mode").value;
@@ -166,7 +287,8 @@ function drawCloud(data) {
         return input;
       };
       const id = field("ID клиента", "text", client.id);
-      id.placeholder = "pc2";
+      id.placeholder = "Выберите клиента";
+      id.setAttribute("list","net-client-options");
       id.maxLength = 63;
       const monthly = field("Токенов в месяц", "number", client.monthly);
       monthly.min = "0"; monthly.max = "1000000000000"; monthly.step = "1";
@@ -260,6 +382,7 @@ function netRead() {
 
 function fillNetwork(data) {
   netConfig = data.config;
+  fillPairing(data);
   const c = netConfig;
   for (const k of ["mode", "url", "device", "limit"]) netField(k).value = c[k];
   netField("first").checked = c.localFirst;
@@ -332,6 +455,7 @@ function openNetwork() {
       const [data, work] = await Promise.all([api("/api/network"), api("/api/slots")]);
       if (generation !== netGeneration) return;
       if (!netConfig) fillNetwork(data);
+      if(data.config.mode!=="local" && (data.hasClient||data.hasNode)) refreshPairing(generation);
       netLive(data, work.tasks || []);
     } catch (e) {
       if (generation !== netGeneration) return;
@@ -387,6 +511,7 @@ function queueNetworkSave(){
   },650);
 }
 el("pane-network").addEventListener("input",event=>{
+  if (event.target.closest("#net-pair")) return;
   if (event.target.closest("#net-cloud")) {
     if (event.target.id !== "net-cloud-search") {
       cloudDirty();
