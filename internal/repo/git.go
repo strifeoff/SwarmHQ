@@ -88,6 +88,11 @@ func repoTool(name string) string {
 	return name
 }
 
+// Git evaluates ! helpers with a shell. Quote the full executable path as one word.
+func desktopHelperConfig(path string) string {
+	return "credential.https://github.com.helper=!'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	prefix := []string{"--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "http.followRedirects=false"}
 	// Supplement existing helpers just for github.com. No global git config
@@ -95,6 +100,8 @@ func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "darwin" && len(args) > 0 && (args[0] == "-c" || args[0] == "clone" || args[0] == "fetch" || args[0] == "pull" || args[0] == "push") {
 		if _, err := exec.LookPath(repoTool("gh")); err == nil {
 			prefix = append(prefix, "-c", "credential.https://github.com.helper=!gh auth git-credential")
+		} else if helper := desktopManager(ctx); helper != "" {
+			prefix = append(prefix, "-c", desktopHelperConfig(helper))
 		}
 	}
 	cmd := exec.CommandContext(ctx, repoTool("git"), append(prefix, args...)...)

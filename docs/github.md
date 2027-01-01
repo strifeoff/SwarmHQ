@@ -17,6 +17,8 @@
 
 1. Проверьте в Терминале `git --version`. Если нужны инструменты разработчика, запустите `xcode-select --install` и дождитесь установки.
 2. Если Git Credential Manager недоступен, Agentum использует [GitHub CLI](https://cli.github.com/). Проверьте `gh --version`. При установленном Homebrew командой установки служит [`brew install gh`](https://formulae.brew.sh/formula/gh).
+Если обе утилиты недоступны, Agentum проверяет встроенный Git Credential Manager в подписанном GitHub Desktop в `/Applications` или `~/Applications`. Для этой версии Desktop отдельная установка `gh` не нужна. Это отдельный вход, а не импорт сеанса Desktop. Настройки Git глобально не меняются.
+
 3. Нажмите «Войти в браузере». При входе через GitHub CLI скопируйте код из системного диалога, нажмите «Открыть GitHub» и введите его только на `github.com/login/device`. Убедитесь, что в Agentum появилось имя нужного аккаунта.
 4. Если GitHub CLI уже подключён, нажмите «Использовать вход Git». Если другой помощник Git по-прежнему выбирает старый аккаунт, проверьте `gh auth status --hostname github.com`. Для ручного входа выполните [`gh auth login --hostname github.com --git-protocol https --web`](https://cli.github.com/manual/gh_auth_login). Чтобы назначить GitHub CLI помощником Git для github.com в том числе вне Agentum, используйте [`gh auth setup-git --hostname github.com`](https://cli.github.com/manual/gh_auth_setup-git).
 

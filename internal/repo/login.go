@@ -3,7 +3,9 @@ package repo
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -28,20 +30,50 @@ func loginError(ctx context.Context, detail string) error {
 	}
 }
 
+// Desktop bundles GCM privately. Never add its entire Git distribution to PATH.
+func desktopManager(ctx context.Context) string {
+	roots := []string{"/Applications"}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		roots = append(roots, filepath.Join(home, "Applications"))
+	}
+	for _, root := range roots {
+		app := filepath.Join(root, "GitHub Desktop.app")
+		helper := filepath.Join(app, "Contents/Resources/app/git/libexec/git-core/git-credential-manager")
+		if _, err := exec.LookPath(helper); err != nil {
+			continue
+		}
+		verify := func(path, id string) bool {
+			req := `anchor apple generic and identifier "` + id + `" and certificate leaf[subject.OU] = "VEKTX9H2N7"`
+			return exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", "-R="+req, path).Run() == nil
+		}
+		if verify(app, "com.github.GitHubClient") && verify(helper, "git-credential-manager") {
+			return helper
+		}
+	}
+	return ""
+}
+
 func browserLogin(ctx context.Context, dir string) error {
+	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
 		if command(ctx, dir, "--version").Run() != nil {
 			return errors.New("На Mac не запускается Git. Проверьте git --version в Терминале и при необходимости установите инструменты через xcode-select --install")
 		}
 		if command(ctx, dir, "credential-manager", "--version").Run() != nil {
-			gh, err := exec.LookPath(repoTool("gh"))
-			if err != nil {
-				return errors.New("На Mac недоступны Git Credential Manager и GitHub CLI. Если установлен Homebrew, выполните в Терминале brew install gh и повторите вход")
+			if gh, err := exec.LookPath(repoTool("gh")); err == nil {
+				return cliLogin(ctx, dir, gh, showDeviceCode)
 			}
-			return cliLogin(ctx, dir, gh, showDeviceCode)
+			helper := desktopManager(ctx)
+			if helper == "" {
+				return errors.New("Не найден доступный Git Credential Manager, в том числе в GitHub Desktop, или GitHub CLI. Если установлен Homebrew, выполните brew install gh и повторите вход")
+			}
+			cmd = exec.CommandContext(ctx, helper, "github", "login", "--browser")
+			setRepoEnv(cmd, dir)
 		}
 	}
-	cmd := command(ctx, dir, "credential-manager", "github", "login", "--browser")
+	if cmd == nil {
+		cmd = command(ctx, dir, "credential-manager", "github", "login", "--browser")
+	}
 	cmd.Env = append(cmd.Env, "GCM_INTERACTIVE=always")
 	diagnostic := &limited{limit: 8192}
 	cmd.Stderr = diagnostic
