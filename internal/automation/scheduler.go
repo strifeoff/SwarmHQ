@@ -229,6 +229,9 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 		c.active[key] = lease
 		ctx = core.WithThinkingBuffer(ctx, &lease.thinking)
 		call := buildCall(j, *t, p, cat)
+		if !attempt.FormatOnly {
+			j.augment(&call, *t)
+		}
 		call.Agent.Reasoning = a.Reasoning
 		call.AutoEffort = attempt.AutoEffort
 		c.connectBoard(j, t, &call, key, lease)
@@ -240,7 +243,9 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			call.System += "\nЭтап возобновлён. До повторения операций проверь текущее состояние и уже созданные файлы. Сохрани результаты предыдущих исполнителей. Не повторяй завершённые действия."
 		}
 		if !attempt.FormatOnly && (t.Kind == "work" || t.Kind == "repair" || t.Kind == "plan" || t.Kind == "single") {
-			call.RoleGrant = j.Spec.RoleGrant
+			if !j.Spec.Desktop || t.Agent == j.Spec.Lead {
+				call.RoleGrant = j.Spec.RoleGrant
+			}
 		}
 		c.configureBlender(&j, t, &call)
 		c.configureClientWorkspace(j, *t, &call, attempt.FormatOnly)

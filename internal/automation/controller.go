@@ -31,6 +31,7 @@ type lease struct {
 }
 type receipt struct{ Hash, Result string }
 type Controller struct {
+	library    map[string]Entry
 	previews   map[string]*devloop.Preview
 	copyMu     sync.Mutex
 	lastCopies map[string]string
@@ -67,8 +68,8 @@ func restore[T any](db *foundation.Engine, kind string, dst map[string]T) error 
 }
 func Open(db *foundation.Engine, dir string, rt Runtime) (*Controller, error) {
 	ctx, stop := context.WithCancel(context.Background())
-	c := &Controller{db: db, root: dir, runtime: rt, ctx: ctx, stop: stop, wake: make(chan struct{}, 1), jobs: map[string]Job{}, agents: map[string]Agent{}, schedules: map[string]Schedule{}, seen: map[string]receipt{}, active: map[string]*lease{}}
-	for _, err := range []error{restore(db, "agent", c.agents), restore(db, "job", c.jobs), restore(db, "operator", c.schedules), restore(db, "receipt", c.seen)} {
+	c := &Controller{library: map[string]Entry{}, db: db, root: dir, runtime: rt, ctx: ctx, stop: stop, wake: make(chan struct{}, 1), jobs: map[string]Job{}, agents: map[string]Agent{}, schedules: map[string]Schedule{}, seen: map[string]receipt{}, active: map[string]*lease{}}
+	for _, err := range []error{restore(db, "library", c.library), restore(db, "agent", c.agents), restore(db, "job", c.jobs), restore(db, "operator", c.schedules), restore(db, "receipt", c.seen)} {
 		if err != nil {
 			stop()
 			return nil, err
@@ -120,6 +121,9 @@ func (c *Controller) Close() {
 	c.wg.Wait()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for _, j := range c.jobs {
+		c.revokeScreen(j)
+	}
 	for id, preview := range c.previews {
 		preview.Close()
 		delete(c.previews, id)
@@ -131,15 +135,52 @@ func (c *Controller) signal() {
 	default:
 	}
 }
+func (c *Controller) StopDesktop(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.revokeScreen(c.jobs[id])
+}
+func (c *Controller) revokeScreen(j Job) {
+	if j.Spec.Desktop {
+		if r, ok := c.runtime.(interface{ StopDesktop(string) }); ok {
+			r.StopDesktop(j.Spec.RoleGrant)
+		}
+	}
+}
 func (c *Controller) save(j *Job, kind string) error {
 	j.Updated = time.Now().UTC()
 	j.Version++
-	err := c.db.Commit([]foundation.Record{record("job", j.ID, j.Version, *j)}, foundation.Event{Type: kind, Actor: "scheduler", RunID: j.ID, Revision: j.Version})
+	batch := []foundation.Record{record("job", j.ID, j.Version, *j)}
+	proposal := c.suggestion(*j)
+	if j.RolledBack {
+		if e := c.library["learn-"+j.ID]; e.State == "approved" {
+			e.State = "pending"
+			e.Version++
+			e.Updated = j.Updated
+			proposal = &e
+		}
+	}
+	if proposal != nil {
+		batch = append(batch, record("library", proposal.ID, proposal.Version, *proposal))
+	}
+	err := c.db.Commit(batch, foundation.Event{Type: kind, Actor: "scheduler", RunID: j.ID, Revision: j.Version})
 	if err != nil {
 		c.fault = err
 		return err
 	}
+	if proposal != nil {
+		c.library[proposal.ID] = *proposal
+	}
 	c.jobs[j.ID] = *j
+	if j.terminal() || j.State == "waiting_release" || j.State == "paused" || j.State == "blocked" {
+		c.revokeScreen(*j)
+	}
+	if j.AutoApply && !j.Applied && j.State == "waiting_release" && j.ApplyError == "" {
+		if e := c.writePatch(j, false); e != nil {
+			j.ApplyError = "Исходники изменились или запись недоступна. Сверьте изменения и права доступа."
+		}
+		return c.save(j, "workspace.checked")
+	}
 	c.signal()
 	return nil
 }
@@ -173,6 +214,7 @@ func (c *Controller) View(ctx context.Context, withCatalog bool) (View, error) {
 	}
 	for _, j := range c.jobs {
 		// Large inputs and generated files are fetched only on explicit inspection.
+		j.Resources = nil
 		j.Sources = nil
 		j.Development = nil
 		j.Memory = nil
@@ -219,6 +261,10 @@ func (c *Controller) get(id string, chat bool) (Job, error) {
 		return Job{}, missing
 	}
 	out := clone(j)
+	out.Resources = nil
+	if chat && !j.RolledBack {
+		out.SkillPending = c.library["learn-"+id].State == "pending"
+	}
 	if chat && c.developmentAllowed() {
 		out.BlenderPath = c.blenderWork(j)
 	}
@@ -296,6 +342,9 @@ func (c *Controller) create(spec Spec, cat Catalog, id string) (Job, error) {
 	}
 	j, err := makeJob(spec, team, cat, c.root, id)
 	if err != nil {
+		return Job{}, err
+	}
+	if err := c.bindLibrary(&j); err != nil {
 		return Job{}, err
 	}
 	if spec.Parent != "" {
@@ -385,6 +434,9 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 			return "", conflict
 		}
 		return prev.Result, nil
+	}
+	if (r.Action == "schedule" || r.Action == "edit") && r.Spec.Mode == Single && len(r.Targets) == 0 {
+		return "", denied
 	}
 	if r.Targets != nil && (r.Action == "start" || r.Action == "schedule" || r.Action == "edit") {
 		for _, name := range r.Spec.ChatRoles {
@@ -533,7 +585,12 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 		version = op.Version
 		batch = append(batch, record("operator", op.ID, op.Version, op))
 	}
+	var proposal *Entry
 	if j.ID != "" {
+		proposal = c.suggestion(j)
+		if proposal != nil {
+			batch = append(batch, record("library", proposal.ID, proposal.Version, *proposal))
+		}
 		version = j.Version
 		batch = append(batch, record("job", id, j.Version, j))
 	}
@@ -548,6 +605,9 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if proposal != nil {
+		c.library[proposal.ID] = *proposal
+	}
 	c.seen[r.Key] = ack
 	if updated != nil {
 		c.options = *updated
@@ -560,6 +620,18 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 	}
 	if j.ID != "" {
 		c.jobs[id] = j
+		if j.terminal() || j.State == "paused" {
+			c.revokeScreen(j)
+		}
+		if r.Action == "amend" || r.Action == "hold_step" {
+			for _, l := range c.active {
+				if l.Job == id {
+					if t := j.task(l.Task); t == nil || t.State != "running" {
+						l.cancel()
+					}
+				}
+			}
+		}
 		if j.State == "cancelled" || j.State == "paused" {
 			for _, l := range c.active {
 				if l.Job == id {
@@ -592,6 +664,9 @@ func meshKey(k string) bool {
 }
 
 func (c *Controller) control(j *Job, r Request) error {
+	if r.Blender && j.Development != nil && j.Development.Sandbox {
+		return denied
+	}
 	if r.Blender && ((r.Action != "resume" && r.Action != "develop") || c.blenderWork(*j) == "" || !c.developmentAllowed()) {
 		return denied
 	}
@@ -615,7 +690,19 @@ func (c *Controller) control(j *Job, r Request) error {
 		}
 	}
 	switch r.Action {
+	case "amend":
+		return amend(j, r)
+	case "hold_step", "resume_step", "remove_step":
+		return editStep(j, r)
 	case "develop":
+		if r.Sandbox && (r.ClientTools || r.Blender || j.Spec.Desktop || j.Spec.RoleGrant != "" || len(j.Spec.MCP) > 0) {
+			return denied
+		}
+		if j.Development != nil && j.Development.Sandbox != r.Sandbox {
+			return conflict
+		}
+		j.AutoApply = r.AutoApply && j.Spec.Pipeline == "maintenance" && !j.Spec.RunOnly && !r.Blender
+		j.ApplyError = ""
 		if !c.developmentAllowed() || r.Value != "allow-local-execution" || j.Spec.Mode != Developer || j.Spec.Pipeline == "onboarding" || len(j.Spec.ChatRoles) == 0 {
 			return denied
 		}
@@ -648,7 +735,7 @@ func (c *Controller) control(j *Job, r Request) error {
 			// A previous static review cannot substitute for a real run.
 			trimVerification(j)
 		}
-		j.Development = &Development{Blender: r.Blender, ClientTools: r.ClientTools && !r.Blender && j.State == "waiting_plan"}
+		j.Development = &Development{Sandbox: r.Sandbox, SandboxNetwork: r.Sandbox && r.SandboxNetwork, Blender: r.Blender, ClientTools: r.ClientTools && !r.Blender && j.State == "waiting_plan"}
 		j.State = "running"
 		j.Stage = "development"
 		j.Reason = ""
@@ -677,6 +764,9 @@ func (c *Controller) control(j *Job, r Request) error {
 			}
 		}
 	case "resume":
+		if r.SandboxNetwork && j.Development != nil && j.Development.Sandbox {
+			j.Development.SandboxNetwork = true
+		}
 		if j.State != "paused" && j.State != "blocked" {
 			return conflict
 		}
@@ -725,7 +815,7 @@ func (c *Controller) control(j *Job, r Request) error {
 		j.Tasks[0].State = "ready"
 		j.Tasks[0].Result = ""
 	case "assign":
-		if j.State != "waiting_plan" && j.State != "blocked" && j.State != "paused" {
+		if j.State != "waiting_plan" && j.State != "blocked" && j.State != "paused" && !(j.State == "running" && j.Spec.Mode == Developer && j.task(r.Task) != nil && j.task(r.Task).Kind == "work") {
 			return conflict
 		}
 		t := j.task(r.Task)
@@ -743,6 +833,9 @@ func (c *Controller) control(j *Job, r Request) error {
 		t.Next = time.Time{}
 		t.Reason = ""
 	case "approve":
+		if j.Spec.RunOnly && j.State == "waiting_plan" {
+			return denied
+		}
 		if !sourceMatches(c.root, *j) {
 			return foundation.ErrSource
 		}

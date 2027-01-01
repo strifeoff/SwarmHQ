@@ -167,6 +167,9 @@ type Task struct {
 	Next                        time.Time
 }
 type Spec struct {
+	Recall                               []Reference       `json:",omitempty"`
+	Quick, RunOnly, Desktop              bool              `json:",omitempty"`
+	ContextNote                          string            `json:",omitempty"`
 	RoleGrant                            string            `json:",omitempty"`
 	ImageRun                             string            `json:",omitempty"`
 	Hybrid                               bool              `json:",omitempty"`
@@ -191,6 +194,11 @@ type Clarification struct {
 	Options  []string `json:"options,omitempty"`
 }
 type Job struct {
+	SkillPending                                                bool                `json:",omitempty"`
+	Resources                                                   []Template          `json:",omitempty"`
+	AutoApply, Applied, RolledBack                              bool                `json:",omitempty"`
+	ApplyError                                                  string              `json:",omitempty"`
+	VerifiedBase                                                map[string]string   `json:",omitempty"`
 	ClientToolsAvailable                                        bool                `json:",omitempty"`
 	Messages                                                    []TeamMessage       `json:",omitempty"`
 	BlenderPath                                                 string              `json:",omitempty"`
@@ -232,6 +240,8 @@ type Schedule struct {
 	Runs               int
 }
 type Request struct {
+	Sandbox, SandboxNetwork      bool          `json:",omitempty"`
+	AutoApply                    bool          `json:",omitempty"`
 	ClientTools                  bool          `json:",omitempty"`
 	Blender                      bool          `json:",omitempty"`
 	Optimization                 *Optimization `json:",omitempty"`

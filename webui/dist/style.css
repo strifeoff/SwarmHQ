@@ -457,6 +457,21 @@ button.ghost { background: transparent; }
 .chat-code-head {display:flex;justify-content:space-between;align-items:center;padding:5px 10px;background:var(--panel-2);color:var(--muted)}
 .chat-code pre {margin:0;padding:12px;overflow:auto;white-space:pre;overflow-wrap:normal}
 .chat-copy {font-size:11px}
+#dev-harness:not([hidden]), #dev-target:not([hidden]), .dev-row {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+#dev-harness select, .dev-row select {max-width:100%;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);color:inherit}
+#dev-harness label {cursor:pointer}
+#dev-target,#dev-info-panel,.dev-summary {border:1px solid var(--line);border-radius:9px;padding:9px 12px;background:var(--panel-2);overflow-wrap:anywhere}
+#dev-target {color:var(--accent)}
+#dev-info-panel {max-height:30vh;overflow:auto}
+.dev-summary {margin:9px 0}
+.dev-summary summary {cursor:pointer;color:var(--accent)}
+.dev-summary pre,#dev-info-panel pre {white-space:pre-wrap;overflow:auto;max-height:32vh;line-height:1.55}
+.dev-row {margin-top:7px}
+.dev-row input[type=text] {min-width:170px;flex:1}
+.dev-screen-stop {border-color:#e35d65;color:#ff9393}
+.chat-run.dev-single {border:0;background:transparent;padding:0}
+.dev-diff-add {color:#58ce93}
+.dev-diff-del {color:#fa8686}
 .chat-workflow {display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
 .chat-modes {display:flex;gap:3px;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;background:var(--panel);margin:0;padding:3px}
 .chat-modes label {position:relative;cursor:pointer}
@@ -553,6 +568,15 @@ button.ghost { background: transparent; }
 #role-picker-modal .role-picker-item[id] {margin-top:7px}
 #ssh-consent-row,#mcp-consent-row {font-size:12px;color:var(--warn)}
 #integrations {background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:20px;width:min(620px,96vw);max-height:88vh;overflow:auto}
+#integrations:has(.lib-grid) {width:min(810px,96vw)}
+.lib-grid {display:grid;min-width:0;gap:12px}
+.lib-grid .lib-section {border-left:3px solid var(--accent)}
+.lib-grid .lib-section .integration-head {align-items:baseline}
+.lib-grid pre {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;max-height:28vh;overflow:auto;margin:0;font:inherit}
+.lib-grid :is(input:not([type=checkbox]),select,textarea) {width:100%;margin-top:5px;border:1px solid var(--line);border-radius:8px;color:var(--text);background:var(--panel-2);padding:9px}
+.lib-ok,.lib-wait {white-space:nowrap;color:#58ce93}
+.lib-wait {color:var(--warn)}
+.dev-allow select {padding:8px;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:8px}
 #integrations::backdrop {background:rgba(0,0,0,.58)}
 .integration-head {display:flex;align-items:center;justify-content:space-between;gap:12px}
 .integration-head h2 {margin:0;font-size:17px}

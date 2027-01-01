@@ -3,6 +3,7 @@ package uiserver
 import (
 	"agentum/internal/automation"
 	"agentum/internal/chatgptauth"
+	"agentum/internal/devloop"
 	"agentum/internal/foundation"
 
 	"agentum/internal/network"
@@ -26,6 +27,8 @@ func (l *LocalFoundation) EnableAutomation(root string, m *network.Manager, p *o
 	return err
 }
 func (l *LocalFoundation) automationRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/automation/library", l.handleAutomation)
+	mux.HandleFunc("POST /api/v1/automation/workspace", l.handleAutomation)
 	mux.HandleFunc("POST /api/v1/automation/{id}/preview", l.handleAutomation)
 	mux.HandleFunc("POST /api/v1/automation/{id}/save-copy", l.handleAutomation)
 	mux.HandleFunc("GET /api/v1/automation/{id}/draft", l.handleAutomation)
@@ -48,6 +51,58 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 	var out any
 	id := r.PathValue("id")
 	switch {
+	case r.Pattern == "POST /api/v1/automation/library":
+		if r.Header.Get("X-Agentum-Project") != db.ProjectID() {
+			foundationError(w, foundation.ErrConflict)
+			return
+		}
+		var input automation.LibraryRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF {
+			foundationError(w, foundation.ErrInvalid)
+			return
+		}
+		out, err = a.Library(input)
+		if err == foundation.ErrInvalid {
+			writeError(w, 400, "Проверьте поля, формат пакета и контрольную сумму. Секреты и приватные пути не допускаются.")
+			return
+		}
+	case r.Pattern == "POST /api/v1/automation/workspace":
+		if r.Header.Get("X-Agentum-Project") != db.ProjectID() {
+			foundationError(w, foundation.ErrConflict)
+			return
+		}
+		var req struct {
+			Action, ID, Goal, Choice, Directory string
+			Version                             int64
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		switch req.Action {
+		case "route":
+			out = a.Route(req.Goal, req.Choice)
+		case "environment":
+			out = devloop.Inspect()
+		case "install-node", "select-node":
+			if !a.AllowsLocalDevelopment() {
+				foundationError(w, foundation.ErrDenied)
+				return
+			}
+			if e := devloop.ConfigureNode(r.Context(), req.Directory, req.Action == "install-node"); e != nil {
+				writeError(w, 400, "Не удалось подготовить Node.js. "+e.Error())
+				return
+			}
+			out = devloop.Inspect()
+		case "diff", "undo":
+			out, err = a.Patch(req.ID, req.Version, req.Action == "undo")
+		case "stop-screen":
+			a.StopDesktop(req.ID)
+			out = true
+		default:
+			err = foundation.ErrInvalid
+		}
 	case r.Pattern == "POST /api/v1/automation/{id}/preview":
 		if r.Header.Get("X-Agentum-Project") != db.ProjectID() {
 			foundationError(w, foundation.ErrConflict)
@@ -102,6 +157,11 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		cmd = input.Request
+		if cmd.Spec.Desktop || ((input.Access.Desktop || input.Access.Web) && (cmd.Action != "start" || cmd.Spec.Mode == automation.Operator)) {
+			foundationError(w, foundation.ErrDenied)
+			return
+		}
+		cmd.Spec.Desktop = input.Access.Desktop
 		reconnect := cmd.Action == "resume" || cmd.Action == "develop"
 		if len(cmd.Spec.MCP) > 0 && ((!reconnect && (cmd.Action != "start" || len(cmd.Spec.ChatRoles) == 0)) || !l.mcp.valid(cmd.Spec.MCP)) {
 			writeError(w, 409, "Подключите инструменты MCP заново через «+ Роль».")
@@ -185,7 +245,9 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 				tail := []rune(job.Live[i].Text)
 				job.Live[i].Text = string(tail[max(0, len(tail)-8192):])
 			}
+			job.Resources = nil
 			job.Sources = nil
+			job.VerifiedBase = nil
 			job.Spec.Images = nil
 			job.Spec.AttachmentText = ""
 			job.History = nil

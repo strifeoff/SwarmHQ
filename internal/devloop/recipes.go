@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -62,13 +61,9 @@ func (r *runner) npm(args ...string) bool {
 		return r.command(label, 6*time.Minute, program, argv...)
 	}
 	if runtime.GOOS == "windows" {
-		node, err := exec.LookPath("node.exe")
-		if err != nil {
-			return r.fail(label, "Не найден Node.js в PATH.", true)
-		}
-		cli := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
-		if _, err = os.Stat(cli); err != nil {
-			return r.fail(label, "Не найден npm рядом с Node.js.", true)
+		node, cli := nodeRuntime()
+		if node == "" {
+			return r.fail(label, "Не найдены Node.js и npm. Выберите папку или установите локальную версию.", true)
 		}
 		return invoke(node, append([]string{cli}, args...)...)
 	}

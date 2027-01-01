@@ -84,6 +84,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		_ = sw.send("warn", map[string]string{"name": warning.Name, "message": warning.Message})
 	}
 	var task *orchestr.Task
+	if req.Access.Desktop || req.Access.Web {
+		_ = sw.send("error", map[string]string{"message": "Выберите режим разработчика"})
+		return
+	}
 	extras, roleErr := req.Access.tools()
 	if roleErr != nil || len(extras) > 0 && !s.project.Policy().AllowsInternetTool() {
 		msg := "Сетевые инструменты отключены политикой проекта"

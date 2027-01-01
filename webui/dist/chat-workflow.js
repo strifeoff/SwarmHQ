@@ -98,6 +98,122 @@ window.chatWorkflow=(()=>{
     const names=state.roles.filter(r=>r.name!==state.main&&r.model&&!r.readOnly).map(r=>r.name);
     return state.main?[state.main,...names]:[];
   };
+  let targetStep=null;
+  function setTarget(card,task){
+    targetStep=card?{card,task,dialog:currentDialog()}:null;
+    el('dev-target').hidden=!card;
+    el('dev-target').firstChild.textContent=card?(task?'Уточнение этапа '+task:'В очередь после текущих шагов')+' · '+card.data.Spec.Goal.slice(0,52):'';
+    if(card)el('prompt').focus();
+  }
+  el('dev-target').querySelector('button').onclick=()=>setTarget(null);
+  const local=(Action,fields={},projectID=project)=>api(base+'/workspace',{method:'POST',headers:{'X-Agentum-Project':projectID},body:{Action,...fields}});
+  const jobFields=j=>({ID:j.ID,Version:j.Version});
+  const envText=e=>['Node','Npm','Python','Go','Git'].map(key=>key+'   '+(e[key]||'не найден')).join('\n');
+  function envControls(box,projectID,card){
+    const paths=node('pre','','Проверяю окружение…');
+    const row=node('div','dev-row');box.append(paths,row);
+    const refresh=async(Action='environment',Directory='')=>{
+      paths.textContent=Action==='install-node'?'Загрузка и проверка Node.js 24…':'Проверка…';
+      try{
+        const env=await local(Action,{Directory},projectID);
+        paths.textContent=envText(env);row.replaceChildren();
+        button(row,'Проверить снова',()=>refresh());
+        if(env.CanInstall){
+          const folder=node('input');folder.type='text';folder.placeholder='Папка с node.exe и npm';row.append(folder);
+          button(row,'Выбрать',async()=>{
+            if(folder.value.trim()&&await confirmDialog('Доверять Node.js и npm из папки '+folder.value.trim()+' для всех локальных проверок Agentum?'))await refresh('select-node',folder.value.trim());
+          });
+          button(row,'Установить Node.js 24',async()=>{
+            if(await confirmDialog('Загрузить Windows x64 ZIP с nodejs.org, проверить SHA-256 и установить для Agentum в профиле пользователя? Системный PATH останется прежним.','Установка Node.js и npm'))await refresh('install-node');
+          });
+        }
+        if(card&&env.Node&&env.Npm&&Action!=='environment'){
+          await post({Action:'resume',...jobFields(card.data)},projectID);await load(card);
+        }
+      }catch(e){paths.textContent=e.message}
+    };
+    refresh();
+  }
+  el('dev-info').onclick=async()=>{
+    const box=el('dev-info-panel');box.hidden=!box.hidden;if(box.hidden)return;
+    box.replaceChildren();
+    try{
+      const info=await api(base+'?catalog=1');
+      const r=await local('route',{Choice:'inspect',Goal:el('prompt').value},info.Project);
+      box.append(node('strong','',[workspace,...r.Stack||[],r.Git?'Git':'',r.Count+' файлов'].filter(Boolean).join(' · ')));
+      box.append(node('pre','',[r.Scripts?.length?'npm · '+r.Scripts.join(', '):'',...r.Memory||[],...r.Paths||[]].filter(Boolean).join('\n')));
+      envControls(box,info.Project);
+    }catch(e){box.textContent=e.message}
+  };
+  function workspacePanel(card,j){
+    const wrap=card.el,fields=jobFields(j),pid=card.item.project;
+    if(j.Spec.Recall?.length)wrap.append(node('small','muted','Контекст библиотеки · '+j.Spec.Recall.map(r=>r.Title).join(' · ')));
+    if(j.Spec.Desktop&&!terminal.has(j.State)&&!['paused','blocked','waiting_release'].includes(j.State)&&!card.screenStopped){
+      const row=node('div','dev-row');
+      button(row,'Остановить управление ПК',async()=>{await local('stop-screen',fields,pid);card.screenStopped=true;row.textContent='Доступ к ПК отозван'});
+      row.firstChild.classList.add('dev-screen-stop');
+      row.append(node('span','muted','Удерживайте Esc для остановки перед следующим шагом'));wrap.append(row);
+    }
+    if(j.Spec.Mode!=='developer')return;
+    if(j.Development?.Sandbox){
+      wrap.append(node('small','muted','Docker · '+(j.Development.SandboxNetwork?'с сетью':'без сети')));
+      if(j.Reason==='environment'&&!j.Development.SandboxNetwork)button(wrap,'Разрешить сеть Docker и повторить',async()=>{
+        if(!await confirmDialog('Код проекта и зависимости в контейнере получат доступ к сети на оставшиеся проверки этого задания.'))return;
+        await post({Action:'resume',SandboxNetwork:true,...fields},pid);await load(card);
+      });
+    }
+    if(j.Reason==='environment'&&!j.Development?.Sandbox){
+      const env=node('section','dev-summary');
+      env.append(node('strong','','Проверка окружения'),node('p','','После выбора или установки Node.js повторится только проверка. Для других ошибок исправьте причину из журнала и нажмите «Продолжить».'));
+      envControls(env,pid,card);wrap.append(env);
+    }
+    if(j.ApplyError)wrap.append(node('p','',j.ApplyError));
+    if(j.Applied)wrap.append(node('strong','',j.RolledBack?'Изменения отменены':'Применено в рабочей папке'));
+    if(!j.Spec.RunOnly&&(j.ExportFiles?.length||j.Applied)){
+      const details=node('details','dev-summary'),pre=node('pre');
+      details.append(node('summary','','Изменения · сравнить файлы'),pre);
+      details.ontoggle=async()=>{
+        if(!details.open||pre.textContent)return;
+        try{
+          const diff=await local('diff',fields,pid);
+          for(const line of (diff||'Нет изменений').split('\n'))pre.append(node('span',line.startsWith('+')?'dev-diff-add':line.startsWith('-')?'dev-diff-del':'',line+'\n'));
+        }catch(e){pre.textContent=e.message}
+      };
+      wrap.append(details);
+      if(j.Applied&&!j.RolledBack)button(wrap,'Откатить изменения',async()=>{
+        if(await confirmDialog('Восстановить предыдущие версии и убрать созданные этим заданием файлы? При ручных изменениях откат остановится.')){
+          await local('undo',fields,pid);await load(card);
+        }
+      });
+    }
+    const work=j.Tasks.filter(t=>t.Kind==='work');
+    if(work.length&&!j.Spec.RunOnly&&!terminal.has(j.State)&&!j.Tasks.some(t=>t.Kind!=='work'&&t.State==='running')){
+      const row=node('div','dev-row'),step=node('select');step.title='Этап для уточнения';
+      for(const t of work)step.add(new Option(t.id+' · '+j.Team[t.agent].Name,t.id));
+      step.value=work.some(t=>t.id===card.targetID)?card.targetID:work[0].id;
+      const controls=node('div','dev-row');
+      const actions=()=>{
+        controls.replaceChildren();
+        const t=work.find(t=>t.id===step.value);
+        if(!t||!['waiting_plan','blocked','paused','running'].includes(j.State))return;
+        const change=async(Action,Value='')=>{await post({Action,Value,Task:t.id,...fields},pid);await load(card)};
+        if(['running','ready'].includes(t.State))button(controls,'Пауза этапа',()=>change('hold_step'));
+        if(t.State==='held')button(controls,'Возобновить этап',()=>change('resume_step'));
+        if(!t.Attempts?.length&&work.length>1&&!j.Tasks.some(v=>v.depends?.includes(t.id)))button(controls,'Убрать этап',async()=>{
+          if(await confirmDialog('Убрать из плана ещё не запущенный этап '+t.id+'?'))await change('remove_step');
+        });
+        if(!['running','done'].includes(t.State)&&j.Spec.Team.length>1){
+          const person=node('select');for(const id of j.Spec.Team)person.add(new Option(j.Team[id].Name,id));person.value=t.agent;controls.append(person);
+          button(controls,'Переназначить',()=>change('assign',person.value));
+        }
+      };
+      step.onchange=()=>{card.targetID=step.value;actions()};actions();
+      row.append(step);
+      button(row,'Уточнить этап',()=>setTarget(card,step.value));
+      button(row,'+ В очередь',()=>setTarget(card,''));
+      wrap.append(row,controls);
+    }
+  }
   function sync(){
     if(!state.current)return;
     const current=currentDialog().mode||'single';
@@ -107,7 +223,9 @@ window.chatWorkflow=(()=>{
     }
     const team=activeTeam();
     const signature=JSON.stringify([workspace,state.current,current,selected(),extras(),team.map(n=>[n,state.roles.find(r=>r.name===n)?.model])]);
-    if(consentTeam!==signature){consent.checked=false;toolConsent.checked=false;sshConsent.checked=false;el('chat-facts').checked=false}
+    el('dev-harness').hidden=current!=='developer'||!supported;
+    el('dev-screen').parentElement.hidden=!/^Win/.test(navigator.platform);
+    if(consentTeam!==signature){setTarget(null);el('dev-info-panel').hidden=true;el('dev-web').checked=false;el('dev-screen').checked=false;el('dev-route').value='auto';consent.checked=false;toolConsent.checked=false;sshConsent.checked=false;el('chat-facts').checked=false}
     consentTeam=signature;
     el('operator-link').hidden=current!=='operator'||!supported;
     el('chat-facts-row').hidden=current!=='developer'||!supported;
@@ -180,6 +298,13 @@ window.chatWorkflow=(()=>{
     b.onclick=async()=>{b.disabled=true;notice.textContent='';try{await run()}catch(e){notice.textContent=e.message}finally{b.disabled=false}};
     return b;
   }
+  el('dev-library').onclick=()=>openAgentLibrary({
+    action,show,panel,notice,modal,base,post,selected,routesFor,
+    bindTools(draft){
+      toolConsent.checked=false;toolSets.set(currentDialog(),draft);sync();
+      const strip=el('roles');strip.querySelectorAll('.mcp-card').forEach(b=>b.remove());teamCard(strip);
+    }
+  }).catch(e=>{notice.textContent=e.message});
   async function showMCP(){
     closeRolePicker();show('Роль MCP · Инструменты команды');
     if(!supported){notice.textContent='Сначала выберите рабочую папку.';return}
@@ -391,6 +516,7 @@ window.chatWorkflow=(()=>{
     return 'Контроль · через '+Math.floor(sec/60)+' мин '+sec%60+' с';
   }
   function stageState(j,t){
+    if(t.State==='held')return 'Этап на паузе';
     if(t.State==='done'&&t.Reason)return text(t.Reason);
     if(j.State==='waiting_input'&&t.Kind==='plan')return 'Ждёт ответа';
     if(t.State==='running'){
@@ -479,6 +605,7 @@ window.chatWorkflow=(()=>{
   }
   function focusStage(card,id){
     const view=card.el.querySelector('.flow-scroll');
+    if(!view){card.el.scrollIntoView({block:'center'});return}
     const box=[...view.querySelectorAll('.flow-node')].find(n=>n.dataset.task===id);
     if(!box)return;
     if(card.focusTask!==id)box.click();
@@ -488,13 +615,13 @@ window.chatWorkflow=(()=>{
   }
   function totals(j){
     const all=j.Tasks||[],hasPlan=all.some(t=>t.Kind==='work');
-    const total=all.length+(hasPlan&&!all.some(t=>t.id==='review')?1:0);
+    const total=all.length+(hasPlan&&!terminal.has(j.State)&&!all.some(t=>t.id==='review')?1:0);
     const complete=hasPlan?all.filter(t=>t.State==='done').length:0;
     return {all,hasPlan,total,complete,pct:total?Math.round(100*complete/total):0};
   }
   function paintDock(){
     const dock=el('run-dock');
-    const jobs=[...cards.values()].filter(c=>c.el.isConnected&&c.data&&!c.done).reverse();
+    const jobs=[...cards.values()].filter(c=>c.el.isConnected&&c.data&&!c.done&&c.data.Spec.Mode!=='single').reverse();
     dock.hidden=!jobs.length;
     for(const b of [...dock.children])if(!jobs.some(c=>c.item.job===b.dataset.job))b.remove();
     for(const card of jobs){
@@ -507,6 +634,7 @@ window.chatWorkflow=(()=>{
       const active=all.filter(t=>t.State==='running'||t.State==='failed');
       const label=active.map(t=>j.Team[t.agent].Name+' · '+stage(t)+' · '+stageState(j,t)).join('  /  ');
       b.title=j.Spec.Goal;
+      b.lastChild.textContent=j.Spec.Quick||j.Spec.RunOnly?'К задаче ↗':'К графу ↗';
       b.firstChild.textContent=hasPlan?pct+'% · '+complete+'/'+total:'План';
       b.querySelector('span').textContent=label||text(j.State);
       const bar=b.querySelector('progress');bar.max=total||1;bar.value=complete;
@@ -552,6 +680,10 @@ window.chatWorkflow=(()=>{
   }
   function updateLive(card){
     const j=card.data;
+    if(j.Spec.Mode==='single'&&j.State==='running'){
+      const box=card.el.querySelector('.msg-body'),now=j.Live?.[0];
+      if(box&&now)box.textContent=now.Text||now.Tools?.at(-1)||'Готовлю ответ…';
+    }
     const live=j.Live?.find(v=>v.Phase==='verifying'),consoleBox=card.el.querySelector('.dev-console');
     if(consoleBox){
       consoleBox.hidden=!live;
@@ -962,15 +1094,39 @@ window.chatWorkflow=(()=>{
       node('div','dev-path',workspace));
     if(j.Spec.MCP&&Object.keys(j.Spec.MCP).length)consent.append(node('p','','При повторной приёмке могут снова вызываться инструменты MCP.'));
     const clientTools=node('input');clientTools.type='checkbox';
-    if(j.State==='waiting_plan'&&(j.ClientToolsAvailable||Object.values(j.Team).some(a=>/^Network\/[^/]+\/ClaudeCode\//.test(a.Model)))){
+    if(!j.Spec.RunOnly&&j.State==='waiting_plan'&&(j.ClientToolsAvailable||Object.values(j.Team).some(a=>/^Network\/[^/]+\/ClaudeCode\//.test(a.Model)))){
       const label=node('label','');
       clientTools.checked=!!card.allowClientTools;
       clientTools.onchange=()=>{card.allowClientTools=clientTools.checked};
       label.append(clientTools,' Разрешаю ChatGPT и Claude Code в этом задании читать и создавать файлы в отдельной копии на этом ПК, запускать сборку и тесты с моими правами и получать вывод команд.');
       consent.append(label,node('p','muted','На узле включите «Вызовы функций». Для MCP нужно отдельное разрешение при отправке задачи.'));
     }
-    button(consent,j.State==='waiting_plan'?'Утвердить план и запустить полный цикл':'Запустить проверку и исправления',async()=>{
-      await post({Action:'develop',Value:'allow-local-execution',ClientTools:clientTools.checked,ID:j.ID,Version:j.Version},card.item.project);
+    if(j.Spec.Pipeline==='maintenance')consent.append(node('p','muted','Для проверки Agentum дополнит копию доступными текстовыми исходниками проекта. Исключённые файлы и двоичные ресурсы могут потребоваться отдельно.'));
+    const backend=node('select'),net=node('input'),netLabel=node('label');
+    backend.setAttribute('aria-label','Среда проверки');
+    backend.add(new Option('На этом ПК','local'));backend.add(new Option('Docker · изолированная проверка','docker'));
+    const restricted=!!(j.Spec.RoleGrant||j.Spec.Desktop||Object.keys(j.Spec.MCP||{}).length);
+    backend.options[1].disabled=restricted;
+    backend.value=j.Development?.Sandbox?'docker':'local';
+    backend.disabled=!!j.Development;
+    net.type='checkbox';net.checked=!!j.Development?.SandboxNetwork;netLabel.append(net,' Разрешить сеть внутри контейнера, в том числе для загрузки зависимостей');
+    const desc=consent.querySelector('p'),localNote=desc.textContent;
+    backend.onchange=()=>{
+      const docker=backend.value==='docker';
+      clientTools.disabled=docker;if(docker)clientTools.checked=false;
+      netLabel.hidden=!docker;
+      desc.textContent=docker?'Временный контейнер с лимитами и без доступа к папкам ПК. Образ нужен локально. Поддерживаются проверки npm, Go и Python без браузерного запуска. Журнал ошибок доступен выбранным моделям.':localNote;
+    };
+    consent.append(backend,netLabel);backend.onchange();
+    if(restricted)consent.append(node('p','muted','Для Docker создайте задание без MCP, интернета, SSH, генерации изображений и управления ПК.'));
+    const auto=node('input');auto.type='checkbox';
+    if(j.Spec.Pipeline==='maintenance'&&!j.Spec.RunOnly){
+      const label=node('label');auto.checked=card.applyChoice!==false;
+      auto.onchange=()=>{card.applyChoice=auto.checked};
+      label.append(auto,' Применять правки в рабочей папке после успешных проверок. Доступен откат.');consent.append(label);
+    }
+    button(consent,j.Spec.RunOnly?'Проверить текущий проект':j.Spec.Quick?'Выполнить правку и проверить':j.State==='waiting_plan'?'Утвердить план и запустить полный цикл':'Запустить проверку и исправления',async()=>{
+      await post({Action:'develop',Value:'allow-local-execution',Sandbox:backend.value==='docker',SandboxNetwork:backend.value==='docker'&&net.checked,ClientTools:clientTools.checked,AutoApply:auto.checked,ID:j.ID,Version:j.Version},card.item.project);
       await load(card);
     });
     card.el.append(consent);
@@ -1047,15 +1203,29 @@ window.chatWorkflow=(()=>{
     const previousBoard=card.el.querySelector('.team-board');
     const draft=card.el.querySelector('textarea')?.value||'';
     const wrap=card.el;wrap.replaceChildren();
+    if(j.Spec.Mode==='single'){
+      wrap.classList.add('dev-single');card.done=terminal.has(j.State);
+      const body=node('div','msg-body');wrap.append(body);
+      if(j.Report)renderChatText(body,j.Report);else body.textContent=text(j.Reason||j.State);
+      workspacePanel(card,j);
+      if(j.State==='running'||['paused','blocked'].includes(j.State)){
+        const act=async Action=>{await post({Action,...jobFields(j)},card.item.project);await load(card)};
+        if(j.State!=='running')button(wrap,'Продолжить',()=>act('resume'));
+        button(wrap,'Остановить',()=>act('cancel'));
+      }
+      return;
+    }
     wrap.append(node('strong','chat-run-state',j.State==='running'&&j.Stage==='planning'?'Ответ принят · Прораб составляет план':text(j.State)));
     if(j.Reason)wrap.append(node('div','muted',text(j.Reason)));
     usagePanel(card,j);
     teamBoard(card,j,previousBoard);
     blenderPanel(card,j);
+    workspacePanel(card,j);
     developmentPanel(card,j);
     showFiles(card,j);
+    if(j.SkillPending)button(wrap,'Проверить предложенный навык',()=>el('dev-library').click());
     const taskList=(j.Tasks||[]).filter(t=>t.id!=='plan');
-    if(j.Tasks?.length){
+    if(j.Tasks?.length&&!j.Spec.Quick&&!j.Spec.RunOnly){
       const flow=graph(j,card);
       wrap.append(overall(j,card),flow,card.inspect);
       if(previous){flow.scrollTop=previous.scrollTop;flow.scrollLeft=previous.scrollLeft}
@@ -1119,7 +1289,7 @@ window.chatWorkflow=(()=>{
         if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();actions.firstChild.click()}
       };
     }
-    if(j.State==='waiting_plan'||j.State==='waiting_release')button(actions,j.State==='waiting_plan'?(j.Spec.Mode==='developer'?'Утвердить без запуска кода':'Утвердить план'):'Принять результат',()=>act('approve'));
+    if(!j.Spec.RunOnly&&(j.State==='waiting_plan'||j.State==='waiting_release'))button(actions,j.State==='waiting_plan'?(j.Spec.Mode==='developer'?'Утвердить без запуска кода':'Утвердить план'):'Принять результат',()=>act('approve'));
     if(j.State==='running')button(actions,'Пауза',()=>act('pause'));
     if(!review&&(j.State==='paused'||j.State==='blocked'))button(actions,'Продолжить',()=>act('resume'));
     if(!terminal.has(j.State))button(actions,'Отменить задачу',()=>act('cancel'));
@@ -1158,6 +1328,7 @@ window.chatWorkflow=(()=>{
     const card={item,el:content};
     cards.set(item.job,card);queueMicrotask(()=>load(card));
   }
+  const jobStatus=j=>text(j.State);
   async function launch(text,attachments){
     submitting=true;
     const selectedMode=mode(),dialog=currentDialog(),team=activeTeam();
@@ -1167,15 +1338,75 @@ window.chatWorkflow=(()=>{
       const view=await api(base+'?catalog=1');
       if(dialog!==currentDialog()||snapshot!==consentTeam)throw new Error('Команда изменилась. Проверьте её и отправьте задачу снова.');
       project=view.Project;
+      let spec={},goal=text,simple=false,Access;
+      const dev=selectedMode==='developer',choice=el('dev-route').value;
+      const jobs=[...cards.values()].filter(c=>c.el.isConnected&&c.data&&c.item.project===project).reverse();
+      const running=jobs.find(c=>c.data.Spec.Mode==='developer'&&!c.done);
+      const screen=dev&&el('dev-screen').checked,web=dev&&el('dev-web').checked;
+      if(dev){
+        const route=await local('route',{Goal:text,Choice:choice});
+        const intent=route.Intent;
+        let chosen=targetStep?.dialog===dialog?targetStep:null;
+        const amendable=running?.data?.Tasks?.filter(t=>t.Kind==='work');
+        if(!chosen&&choice==='auto'&&['quick','team'].includes(intent)&&amendable?.length&&!running.data.Spec.RunOnly&&!attachments.length&&!running.data.Tasks.some(t=>t.Kind!=='work'&&t.State==='running')){
+          const task=amendable.find(t=>t.id===running.focusTask)||amendable.find(t=>t.State==='running')||amendable[0];
+          if(await confirmDialog('Добавить уточнение к этапу «'+task.id+'»? Повторятся он и зависимые шаги. При отказе будет создано отдельное задание.','Продолжить текущую задачу?'))chosen={card:running,task:task.id};
+        }
+        const control=['status','pause','resume','cancel','undo'].includes(intent);
+        const subject=chosen?.card||(intent==='undo'?jobs.find(c=>c.data.Applied&&!c.data.RolledBack):running);
+        const job=subject?.data;
+        const answer=job?.State==='waiting_input'&&choice==='auto'&&!control&&!chosen&&!text.trim().endsWith('?');
+        if(chosen||control||answer){
+          if(!job)throw Error('В текущем диалоге нет подходящего задания.');
+          if(attachments.length)throw Error('Добавьте вложения к отдельному запросу.');
+          if(dialog!==currentDialog()||snapshot!==consentTeam)throw Error('Диалог изменился');
+          const fields=jobFields(job);
+          const action=chosen?'amend':answer?'answer':intent;
+          if(action==='undo'){
+            if(!await confirmDialog('Откатить правки задания «'+job.Spec.Goal.slice(0,100)+'»?'))return;
+            await local('undo',fields,subject.item.project);
+          }else if(action!=='status'){
+            if(action==='amend'&&job.Spec.External&&!consent.checked)throw Error('Подтвердите передачу уточнения команде вне этого ПК.');
+            await post({Action:action,...fields,Value:text,Task:chosen?.task||''},subject.item.project);
+          }
+          const msg=action==='status'?[job.Spec.Goal,jobStatus(job),...job.Tasks.map(t=>t.id+' · '+job.Team[t.agent].Name+' · '+jobStatus(t))].join('\n'):({amend:'Изменение добавлено к заданию',answer:'Ответ передан Прорабу',pause:'Задание приостановлено',resume:'Задание продолжено',undo:'Изменения отменены',cancel:'Задание отменено'})[action];
+          dialog.messages.push({kind:'user',who:'Вы',text},{kind:'answer',who:'Agentum',text:msg});
+          setTarget(null);el('prompt').value='';consent.checked=false;saveDialogs();renderThread(true);status().textContent='';return;
+        }
+        simple=['consult','inspect','plan','deploy'].includes(intent);
+        if(['quick','run'].includes(intent)&&!route.Paths?.length)throw Error('Нет подходящих исходников в папке. Проверьте проект или выберите «Новый проект».');
+        if(simple||['quick','run'].includes(intent))team.splice(1);
+        if(!simple&&!['quick','run'].includes(intent)&&Object.keys(selected()).length&&!toolConsent.checked)throw Error('Подтвердите выбранные инструменты MCP или уберите их в карточке.');
+        spec={Mode:simple?'single':'developer',Pipeline:route.Pipeline,Paths:route.Paths||[],Quick:intent==='quick',RunOnly:intent==='run'};
+        if(intent==='plan')goal='Составь только план. Не выполняй действия. '+text;
+        if(intent==='deploy')goal='Опиши план развёртывания. Без выполнения команд. '+text;
+        if(screen&&['plan','deploy','run'].includes(intent))throw Error('Для управления ПК выберите «Вопрос без файлов», «Быстрая правка» или «Команда».');
+        const notes=[...route.Stack||[],...route.Scripts||[],route.Partial?'Выборочный снимок исходников':''].filter(Boolean).join(' · ');
+        const active=running?.data;
+        const context=[notes,...(el('dev-recall').checked?route.Memory||[]:[]),simple&&active&&intent!=='consult'?active.Spec.Goal+' · '+active.Tasks.map(t=>t.id+' '+t.State).join(', '):''].filter(Boolean).join('\n');
+        spec.ContextNote=context.slice(0,950);
+        if(el('dev-recall').checked&&!spec.RunOnly)spec.Recall=route.Recall||[];
+        const prev=jobs[0]?.data;
+        if(simple&&prev?.Spec.Mode==='single'&&prev.State==='completed'&&prev.Team[prev.Spec.Lead].Name===team[0]&&prev.Team[prev.Spec.Lead].Model===view.Catalog.Roles.find(r=>r.Name===team[0])?.Model)spec.Parent=prev.ID;
+      }
       const routes=routesFor(view,team);
       const remote=team.filter(n=>routes.get(n).Class!=='local');
       if(remote.length&&!consent.checked)throw new Error('Для отправки вне этого ПК отметьте разрешение над полем ввода. Роли · '+remote.join(', '));
-      const data=await post({Action:'start',Access:takeAccess(),Attachments:attachments,Targets:Object.fromEntries(team.map(n=>[n,routes.get(n).Binding])),
-        Spec:{Mode:selectedMode,Goal:text,ChatRoles:team,MCP:takeTools(),UseBoard:selectedMode==='developer'&&el('chat-facts').checked,Strategy:selectedMode==='operator'?'automatic':'assisted',
+      if(remote.length&&(spec.Paths?.length||spec.ContextNote||spec.Recall?.length)){
+        if(!await confirmDialog('Получатели · '+remote.join(', ')+'\nФайлы для анализа · '+(spec.Paths||[]).join(', ')+'\n'+(spec.ContextNote||'')+(spec.Recall?.length?'\nПамять и навыки · '+spec.Recall.map(r=>r.Title).join(', '):'')+'\nСодержимое выбранных исходников и сведения о проекте будут переданы моделям.','Передать контекст проекта?'))return;
+      }
+      if(screen&&(!routes.get(team[0]).Vision||!routes.get(team[0]).Tools))throw Error('Выберите ChatGPT или сетевую модель с включённым зрением и вызовами функций.');
+      if(screen&&!await confirmDialog('Роль «'+team[0]+'» получит снимки всех мониторов и сможет нажимать кнопки и вводить текст в любых программах с вашими правами. Закройте личные окна. Для остановки удерживайте Esc или нажмите «Остановить управление ПК». Доступ на одно задание до 60 минут.','Разрешить управление ПК?'))return;
+      if(dialog!==currentDialog()||snapshot!==consentTeam)throw Error('Команда изменилась. Отправьте ещё раз.');
+      Access=simple?{}:(takeAccess()||{});
+      if(dev){Access.Web=web;Access.Desktop=screen;el('dev-web').checked=false;el('dev-screen').checked=false}
+      if(simple){sshConsent.checked=false;toolConsent.checked=false}
+      const data=await post({Action:'start',Access,Attachments:attachments,Targets:Object.fromEntries(team.map(n=>[n,routes.get(n).Binding])),
+        Spec:{Mode:selectedMode,...spec,Goal:goal,ChatRoles:team,MCP:simple?undefined:takeTools(),UseBoard:selectedMode==='developer'&&el('chat-facts').checked,Strategy:selectedMode==='operator'?'automatic':'assisted',
           Hybrid:selectedMode==='developer'&&team.length>1&&el('chat-hybrid').checked,
           Parallel:Math.min(4,Math.max(1,team.length-(selectedMode==='developer'&&el('chat-hybrid').checked?0:1))),External:remote.length>0,Trigger:'once'}});
       const give={kind:'user',who:'Вы',text,attachments:attachments.map(({name,mime,size})=>({name,mime,size}))};
-      const response={kind:'answer',who:modeNames[selectedMode]+' · '+team[0],text:'',job:data.id,project};
+      const response={kind:'answer',who:simple?team[0]:modeNames[selectedMode]+' · '+team[0],text:'',job:data.id,project};
       if(dialog.messages.length===0&&text)dialog.title=text.replace(/\s+/g,' ').slice(0,40);
       dialog.messages.push(give,response);
       if(dialog===currentDialog()){
@@ -1191,7 +1422,7 @@ window.chatWorkflow=(()=>{
     sync,mount,teamCard,takeTools,takeAccess,picture,paintRoles,syncReasoning,openEconomy,saveEconomy,
     availability(value,folder){supported=!!value;workspace=folder||'';sync()},
     submit(text,files){
-      if(Object.keys(selected()).length&&!toolConsent.checked){status().textContent='Разрешите вызовы выбранных инструментов или уберите их в карточке MCP.';return true}
+      if(mode()!=='developer'&&Object.keys(selected()).length&&!toolConsent.checked){status().textContent='Разрешите вызовы выбранных инструментов или уберите их в карточке MCP.';return true}
       if(mode()==='single')return false;if(!submitting)launch(text,files);return true
     }
   };

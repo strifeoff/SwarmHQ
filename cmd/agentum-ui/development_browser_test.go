@@ -81,6 +81,30 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 		sys, prompt := in.Messages[0].Content, in.Messages[len(in.Messages)-1].Content
 		var reply string
 		switch {
+		case strings.Contains(sys, "Работай как один агент") && strings.Contains(prompt, "Проверка расписания"):
+			if len(in.Tools) > 0 || strings.Contains(prompt, "library_reference") || strings.Contains(prompt, "untouched") {
+				t.Error("unexpected background access")
+			}
+			reply = "Расписание отработало"
+		case strings.Contains(sys, "Работай как один агент") && strings.Contains(prompt, "Проверь поиск"):
+			if !strings.Contains(prompt, "memory-fixture") {
+				t.Error("missing approved memory")
+			}
+			names := map[string]bool{}
+			for _, v := range in.Tools {
+				names[v.Function.Name] = true
+			}
+			if len(names) != 2 || !names["web_fetch"] || !names["web_search"] {
+				t.Errorf("web tools %v", names)
+			}
+			reply = "Инструменты поиска доступны"
+		case strings.Contains(sys, "Работай как один агент"):
+			if !strings.Contains(prompt, "untouched") || len(in.Tools) != 0 {
+				t.Error("wrong consultation snapshot/tools")
+			}
+			reply = "Разбор исходника"
+		case strings.Contains(sys, "Выполни указанное поручение") && strings.Contains(prompt, "Измени index.html"):
+			reply = `{"result":"Новый заголовок","changes":[{"path":"index.html","content":"<!doctype html><h1>Updated</h1>"}]}`
 		case strings.Contains(sys, "Ты Прораб"):
 			if chatGPT {
 				found := false
@@ -215,7 +239,7 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 		}
 	}()
 	link := waitForLine(t, out, func(s string) bool { return strings.HasPrefix(s, "http://127.0.0.1:") })
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(browser), chromedp.UserDataDir(filepath.Join(dir, "browser")), remote.WebSocket)
+	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.ExecPath(browser), chromedp.UserDataDir(filepath.Join(dir, ".browser")), remote.WebSocket)
 	alloc, stop := chromedp.NewExecAllocator(ctx, opts...)
 	defer stop()
 	session, closeTab := chromedp.NewContext(alloc)
@@ -371,6 +395,78 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 	}
 	if copies, _ := filepath.Glob(filepath.Join(dir, "Agentum-result-*")); len(copies) != 1 {
 		t.Fatal("copies", copies)
+	}
+	if !clientTools {
+		poll := func(expr string) chromedp.Action[chromedp.Void] {
+			return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+				_, err := chromedp.Run(ctx, chromedp.Poll[bool](expr))
+				return err
+			})
+		}
+		if err := chromedp.Do(test,
+			chromedp.Click(css("#dev-library")),
+			chromedp.WaitVisible(css(".lib-section .lib-wait")),
+			chromedp.Click(css(".lib-section button.primary")),
+			chromedp.WaitVisible(css(".lib-section .lib-ok")),
+			poll(`[...document.querySelectorAll('#integration-body button')].find(x=>x.textContent==='Память').click()||true`),
+			poll(`[...document.querySelectorAll('#integration-body button')].some(x=>x.textContent==='+ Создать'&&(x.click()||true))`),
+			chromedp.SendKeys(css(".lib-section input"), "Контекст"),
+			chromedp.SendKeys(css(".lib-section textarea"), "memory-fixture"),
+			chromedp.Click(css(".lib-section button.primary")),
+			chromedp.WaitVisible(css(".lib-section .lib-wait")),
+			chromedp.Click(css(".lib-section button.primary")),
+			chromedp.WaitVisible(css(".lib-section .lib-ok")),
+			poll(`[...document.querySelectorAll('#integration-body button')].find(x=>x.textContent==='Фоновые задания').click()||true`),
+			chromedp.SendKeys(css(".lib-section textarea"), "Проверка расписания"),
+			chromedp.Click(css(".lib-section input[type=checkbox]")),
+			chromedp.Click(css(".lib-section button.primary")),
+			poll(`document.querySelector('#integration-body').textContent.includes('Запусков 0')`),
+			poll(`[...document.querySelectorAll('.lib-section button')].find(x=>x.textContent==='Запустить сейчас').click()||true`),
+			poll(`document.querySelector('#integration-body').textContent.includes('Запусков 1')`),
+			poll(`[...document.querySelectorAll('.lib-section button')].find(x=>x.textContent==='Последний ответ').click()||true`),
+			poll(`document.querySelector('#integration-body').textContent.includes('Расписание отработало')`),
+			poll(`[...document.querySelectorAll('.lib-section button')].find(x=>x.textContent==='Остановить').click()||true`),
+			poll(`document.querySelector('.lib-section textarea')&&!document.querySelector('#integration-body').textContent.includes('Запусков 1')`),
+			chromedp.Click(css("#integration-close")),
+			chromedp.Click(css("#dev-web")),
+			chromedp.SendKeys(css("#prompt"), "Проверь поиск"),
+			chromedp.Click(css("#send")),
+			poll(`document.body.innerText.includes("Инструменты поиска доступны")&&!document.querySelector("#dev-web").checked&&!document.querySelector(".dev-single .flow-node")`)); err != nil {
+			t.Fatal("web access", err)
+		}
+		if err := chromedp.Do(test, chromedp.SendKeys(css("#prompt"), "Как работает index.html?"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-single .msg-body")), poll(`[...document.querySelectorAll('.dev-single')].at(-1)?.textContent.includes('Разбор исходника')`), chromedp.SendKeys(css("#prompt"), "Измени index.html"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-allow button")), chromedp.Click(css(".dev-allow button")), poll(`document.body.innerText.includes('Применено в рабочей папке')`)); err != nil {
+			info, _ := chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('#status').textContent+' '+[...document.querySelectorAll('.chat-run')].at(-1).innerText.slice(-700)`))
+			t.Fatal("harness", err, info)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "index.html")); !strings.Contains(string(b), "Updated") {
+			t.Fatal("no applied edit")
+		}
+		if err := chromedp.Do(test, poll(`[...document.querySelectorAll('.chat-run button')].find(x=>x.textContent==='Откатить изменения').click()||true`), chromedp.Click(css("#confirm-yes")), poll(`document.body.innerText.includes('Изменения отменены')`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := chromedp.Do(test,
+			chromedp.SendKeys(css("#prompt"), "Запусти тесты"),
+			chromedp.Click(css("#send")),
+			chromedp.WaitVisible(css(".dev-allow button")),
+			chromedp.Click(css(".dev-allow button")),
+			poll(`[...document.querySelectorAll('.chat-run')].at(-1).querySelector('.chat-run-state')?.textContent==='Готово'`)); err != nil {
+			t.Fatal("local checks", err)
+		}
+		if os.Getenv("AGENTUM_DOCKER_TEST") == "1" {
+			if e := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"scripts":{"test":"node --test"}}`), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.WriteFile(filepath.Join(dir, "docker.test.js"), []byte(`require('node:test')('isolated',()=>require('node:assert').equal(process.getuid(),10001))`), 0600); e != nil {
+				t.Fatal(e)
+			}
+			if err := chromedp.Do(test, chromedp.SendKeys(css("#prompt"), "Запусти тесты"), chromedp.Click(css("#send")),
+				chromedp.WaitVisible(css(".dev-allow select")),
+				poll(`(()=>{const s=document.querySelector(".dev-allow select");s.value="docker";s.dispatchEvent(new Event('change'));return s.value==='docker'})()`),
+				chromedp.Click(css(".dev-allow button")),
+				poll(`(()=>{const job=[...document.querySelectorAll('.chat-run')].at(-1);return job.textContent.includes('Docker · сборка')&&job.querySelector('.chat-run-state')?.textContent==='Готово'})()`)); err != nil {
+				t.Fatal("docker checks", err)
+			}
+		}
 	}
 	for file, expected := range map[string]string{filepath.Join(dir, "index.html"): "untouched", filepath.Join(path, "dist", "index.html"): "<!doctype html><h1>Ready</h1>"} {
 		if b, e := os.ReadFile(file); e != nil || string(b) != expected {

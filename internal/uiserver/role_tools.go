@@ -18,6 +18,7 @@ import (
 
 	"agentum/internal/core"
 	"agentum/internal/devloop"
+	"agentum/internal/tools/web"
 )
 
 var hideRoleWindow = func(*exec.Cmd) {}
@@ -28,8 +29,9 @@ type sshTarget struct {
 }
 
 type roleAccess struct {
-	SSH   *sshTarget
-	Image string
+	Web, Desktop bool `json:",omitempty"`
+	SSH          *sshTarget
+	Image        string
 }
 
 type roleTool struct {
@@ -117,6 +119,16 @@ func runSSH(ctx context.Context, args []string, command string) (string, error) 
 
 func (a roleAccess) tools() ([]core.Tool, error) {
 	var tools []core.Tool
+	if a.Web {
+		tools = append(tools, web.PublicTools()...)
+	}
+	if a.Desktop {
+		d, err := newDesktop()
+		if err != nil {
+			return nil, err
+		}
+		tools = append(tools, d)
+	}
 	if a.SSH != nil {
 		args, err := a.SSH.args()
 		if err != nil {

@@ -147,6 +147,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, _ *http.Request) {
 var staticFiles = map[string]string{
 	"automation.js":    "text/javascript; charset=utf-8",
 	"chat-workflow.js": "text/javascript; charset=utf-8",
+	"library.js":       "text/javascript; charset=utf-8",
 	"automation.css":   "text/css; charset=utf-8",
 	"board.js":         "text/javascript; charset=utf-8",
 	"board.css":        "text/css; charset=utf-8",

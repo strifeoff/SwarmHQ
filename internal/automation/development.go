@@ -17,10 +17,11 @@ const maxRepairs = 4
 // Created only after the local user approves this exact job and version.
 // Never part of Spec (which can also come from a scheduled operator).
 type Development struct {
-	ClientTools bool `json:",omitempty"`
-	Blender     bool `json:",omitempty"`
-	Runs        []Trial
-	Repairs     int
+	Sandbox, SandboxNetwork bool `json:",omitempty"`
+	ClientTools             bool `json:",omitempty"`
+	Blender                 bool `json:",omitempty"`
+	Runs                    []Trial
+	Repairs                 int
 }
 type Trial struct {
 	Task, Directory string
@@ -96,6 +97,7 @@ func (c *Controller) Preview(id string, version int64, stop bool) (string, error
 	return p.URL, nil
 }
 
+func (c *Controller) AllowsLocalDevelopment() bool { return c.developmentAllowed() }
 func (c *Controller) developmentAllowed() bool {
 	r, ok := c.runtime.(interface{ AllowsDevelopment() bool })
 	return ok && r.AllowsDevelopment()
@@ -167,6 +169,10 @@ func (c *Controller) startVerification(key string, j Job, t *Task) {
 		defer cancel()
 		files := candidateFiles(j)
 		var result devloop.Result
+		var base map[string]string
+		if j.Spec.Pipeline == "maintenance" {
+			base = projectBase(c.root, files)
+		}
 		err := checkChanges(j, nil)
 		if j.backgroundBlender() {
 			result = devloop.VerifyBlender(ctx, c.blenderWork(j), j.Summary+"\n"+j.Spec.Goal, update)
@@ -176,7 +182,11 @@ func (c *Controller) startVerification(key string, j Job, t *Task) {
 			result.Blocked = true
 			result.Steps = []devloop.Step{{Name: "Запись файлов", Status: "failed", Code: -1, Output: "Не удалось записать проект. Проверьте права, пути и свободное место."}}
 		} else {
-			result = devloop.Run(ctx, trial.Directory, update)
+			if j.Development.Sandbox {
+				result = devloop.RunDocker(ctx, files, j.Development.SandboxNetwork, update)
+			} else {
+				result = devloop.Run(ctx, trial.Directory, update)
+			}
 			result.Steps = append([]devloop.Step{{Name: "Запись файлов", Status: "passed", Output: fmt.Sprintf("Записано файлов: %d", len(files))}}, result.Steps...)
 		}
 		if ctx.Err() != nil {
@@ -184,11 +194,11 @@ func (c *Controller) startVerification(key string, j Job, t *Task) {
 			result.Blocked = true
 			result.Steps = append(result.Steps, devloop.Step{Name: "Остановка", Code: -1, Status: "failed", Output: ctx.Err().Error()})
 		}
-		c.finishVerification(key, l, result)
+		c.finishVerification(key, l, result, base)
 	})
 }
 
-func (c *Controller) finishVerification(key string, l *lease, res devloop.Result) {
+func (c *Controller) finishVerification(key string, l *lease, res devloop.Result, bases ...map[string]string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active[key] != l {
@@ -233,11 +243,19 @@ func (c *Controller) finishVerification(key string, l *lease, res devloop.Result
 		j.State = "blocked"
 		j.Reason = last.Reason
 		j.Report = t.Result
+	case !res.Passed && j.Spec.RunOnly:
+		t.State = "failed"
+		j.State = "blocked"
+		j.Report = t.Result
+		j.Reason = "check_failed"
 	case !res.Passed:
 		t.Reason = "check_failed"
 		last.Reason = t.Reason
 		queueRepair(&j, t, t.Result)
 	case res.Passed:
+		if len(bases) > 0 {
+			j.VerifiedBase = bases[0]
+		}
 		j.Report = ""
 		j.Reason = ""
 		if err := prepareReview(&j); err != nil {
