@@ -45,7 +45,8 @@ func (c *Controller) operatorCommand(id string, r Request, cat Catalog) (Schedul
 	var err error
 	switch r.Action {
 	case "schedule", "edit":
-		if r.Spec.Mode != Operator || len(r.Spec.ChatRoles) > 0 || r.Spec.Strategy != "automatic" || s.State == "stopped" || r.Action == "schedule" && r.ID != "" {
+		background := r.Spec.Mode == Single && len(r.Spec.ChatRoles) == 1 && len(r.Spec.Team) == 0 && r.Spec.Lead == "" && r.Spec.Parent == "" && !r.Spec.Desktop && !r.Spec.Quick && !r.Spec.RunOnly && !r.Spec.ReadTool && !r.Spec.UseBoard && len(r.Spec.Recall) == 0 && r.Spec.ContextNote == "" && r.Spec.AttachmentText == "" && len(r.Spec.Images) == 0 && len(r.Spec.Paths) == 0 && r.Spec.RoleGrant == "" && len(r.Spec.MCP) == 0 && (r.Spec.Trigger == "interval" || r.Spec.Trigger == "daily")
+		if !background && (r.Spec.Mode != Operator || len(r.Spec.ChatRoles) > 0) || r.Spec.Strategy != "automatic" || s.State == "stopped" || r.Action == "schedule" && r.ID != "" {
 			return s, j, denied
 		}
 		preview, errCheck := c.create(r.Spec, cat, id)
@@ -97,7 +98,7 @@ func (c *Controller) operatorCommand(id string, r Request, cat Catalog) (Schedul
 		j, err = c.create(spec, cat, uuid.NewString())
 		if err == nil {
 			pins := operatorPins(j)
-			for _, aid := range spec.Team {
+			for _, aid := range j.Spec.Team {
 				if s.Pins[aid] != pins[aid] {
 					return s, j, j.Team[aid].problem(denied, "изменились настройки. Проверьте и пересохраните расписание")
 				}

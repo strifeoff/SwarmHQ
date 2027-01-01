@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -130,6 +131,9 @@ func (r *runner) execute(label string, timeout time.Duration, port, program stri
 	cmd := exec.Command(program, args...)
 	cmd.Dir = r.dir
 	cmd.Env = environment()
+	if strings.HasSuffix(strings.ToLower(program), "node.exe") {
+		cmd.Env = append(cmd.Env, "PATH="+filepath.Dir(program)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	if port != "" {
 		cmd.Env = append(cmd.Env, "HOST=127.0.0.1", "PORT="+port)
 	}

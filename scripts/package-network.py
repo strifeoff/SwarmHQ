@@ -81,6 +81,7 @@ def desktop_resources(*, guides=True):
     if guides:
         files["README.md"] = (text(ROOT / "docs" / "network.md"), 0o644)
         files["GitHub.md"] = (text(ROOT / "docs" / "github.md"), 0o644)
+        files["Developer.md"] = (text(ROOT / "docs" / "developer.md"), 0o644)
     return files
 
 
@@ -165,7 +166,7 @@ def publish_windows():
     fresh = exe.with_suffix(".exe.new")
     try:
         win = fresh.read_bytes()
-        files = windows_bundle(win)
+        files = windows_bundle(win, guides=True)
         RELEASES.mkdir(parents=True, exist_ok=True)
         dest = RELEASES / "Agentum-windows-amd64.zip"
         with tempfile.TemporaryDirectory(dir=RELEASES) as tmp:

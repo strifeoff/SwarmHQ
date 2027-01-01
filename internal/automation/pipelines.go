@@ -115,6 +115,9 @@ func validatePlan(p Plan, team map[string]Agent) error {
 // Apply the same outbound policy to the foreman, workers and reviewer.
 // Only a model running on this PC can use the snapshot tool.
 func routeAccess(spec Spec, a Agent, p Placement) error {
+	if spec.Desktop && a.ID == spec.Lead && (!p.Vision || !p.Tools) {
+		return a.problem(denied, "для управления ПК включите зрение и вызовы функций у главной модели")
+	}
 	switch p.Class {
 	case "local":
 		return nil
@@ -122,7 +125,7 @@ func routeAccess(spec Spec, a Agent, p Placement) error {
 		if !spec.External {
 			return a.problem(denied, "разрешите передачу данных выбранным моделям за пределами ПК")
 		}
-		if p.Class == "network" && (len(spec.MCP) > 0 || spec.RoleGrant != "") && !p.Tools {
+		if p.Class == "network" && (len(spec.MCP) > 0 || spec.RoleGrant != "" && (!spec.Desktop || a.ID == spec.Lead)) && !p.Tools {
 			return a.problem(denied, "для инструментов команды включите «Вызовы функций» у этой модели на узле")
 		}
 		if spec.ReadTool {
@@ -187,6 +190,25 @@ func makeJob(spec Spec, team map[string]Agent, catalog Catalog, root, id string)
 	if err != nil {
 		return Job{}, err
 	}
+	if len(spec.ContextNote) > 4096 {
+		return Job{}, invalid
+	}
+	if spec.Quick || spec.RunOnly {
+		if spec.Mode != Developer || spec.Pipeline != "maintenance" || len(spec.ChatRoles) != 1 || len(j.Sources) == 0 {
+			return Job{}, invalid
+		}
+		j.Summary = spec.Goal
+		j.State = "waiting_plan"
+		j.Stage = "maintenance.execution"
+		first := Task{Assignment: Assignment{ID: "edit", Agent: spec.Lead, Prompt: spec.Goal, Criteria: "Проверить изменения и сохранить совместимость"}, Kind: "work", State: "ready"}
+		if spec.RunOnly {
+			first.State = "done"
+			first.Result = "Проверка текущей версии проекта"
+			first.ID = "source"
+		}
+		j.Tasks = []Task{first}
+		return j, nil
+	}
 	first := Task{Assignment: Assignment{ID: "plan", Agent: spec.Lead, Prompt: spec.Goal, Criteria: "Проверенный план"}, Kind: "plan", State: "ready"}
 	switch spec.Mode {
 	case Single:
@@ -234,6 +256,9 @@ func buildCall(j Job, t Task, p Placement, cat Catalog) Call {
 		files[s.Path] = s.Text
 	}
 	data := map[string]any{"goal": j.Spec.Goal, "knowledge": j.Knowledge}
+	if j.Spec.ContextNote != "" {
+		data["project_context"] = j.Spec.ContextNote
+	}
 	if len(j.Clarifications) > 0 {
 		data["clarifications"] = j.Clarifications
 	}
@@ -246,7 +271,7 @@ func buildCall(j Job, t Task, p Placement, cat Catalog) Call {
 		call.Files = files
 		call.Images = j.Spec.Images
 		call.Prompt = j.Spec.Goal
-		if len(files) > 0 || len(j.Knowledge) > 0 || j.Spec.AttachmentText != "" {
+		if len(files) > 0 || len(j.Knowledge) > 0 || j.Spec.AttachmentText != "" || j.Spec.ContextNote != "" {
 			if call.ReadTool {
 				data["paths"] = j.Spec.Paths
 			} else {
@@ -549,6 +574,18 @@ func prepareReview(j *Job) error {
 		} else {
 			checks += "\n" + analysis
 		}
+	}
+	if j.Development != nil && (j.Spec.Quick || j.Spec.RunOnly) {
+		if j.Spec.Quick && len(candidateChanges(*j)) == 0 {
+			return fmt.Errorf("Нет изменений исходников по задаче. Внесите запрошенную правку.")
+		}
+		j.State = "waiting_release"
+		j.Stage = "maintenance.approval"
+		j.Report = j.Tasks[0].Result + "\n" + checks
+		if j.Spec.RunOnly {
+			j.State = "completed"
+		}
+		return nil
 	}
 	reviewer := j.Spec.Lead
 	for _, id := range j.Spec.Team {
