@@ -6,6 +6,7 @@ package main
 import (
 	"agentum/internal/gateway"
 	"agentum/internal/mesh"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,7 +37,15 @@ func main() {
 	key, e := s.Change(p, false)
 	must(e)
 	must(s.SetOwner(p))
-	gw := httptest.NewServer(gateway.New(s).Handler())
+	var gatewayOffline atomic.Bool
+	handler := gateway.New(s).Handler()
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gatewayOffline.Load() && strings.HasPrefix(r.URL.Path, "/api/node/") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	defer gw.Close()
 	var offline atomic.Bool
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +124,16 @@ func main() {
 	wait("waiting-model")
 	offline.Store(false)
 	wait("ready")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	duplicate := exec.CommandContext(ctx, `.\BridgeTest.exe`, "headless")
+	if err := duplicate.Run(); err == nil || duplicate.ProcessState == nil || duplicate.ProcessState.ExitCode() != 2 {
+		panic("duplicate worker was not rejected")
+	}
+	gatewayOffline.Store(true)
+	wait("waiting-gateway")
+	gatewayOffline.Store(false)
+	wait("ready")
 	offline.Store(true)
 	wait("waiting-model")
 	var hidden struct{ Data []any }
@@ -139,6 +158,5 @@ func main() {
 	if !strings.Contains(resp, "HELLO") {
 		panic(resp)
 	}
-	fmt.Println("\nPASS: pairing, DPAPI, catalog, local auth, SSE -> HELLO")
-
+	fmt.Println("\nPASS: pairing, DPAPI, singleton, gateway recovery, catalog, local auth, SSE -> HELLO")
 }
