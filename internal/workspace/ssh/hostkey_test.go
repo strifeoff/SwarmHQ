@@ -49,6 +49,7 @@ func TestHostKeyPolicySkipsTheCheckWhenAsked(t *testing.T) {
 func TestHostKeyPolicyNeedsAReadableKnownHosts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	target := Target{Host: "host", User: "u", Port: "22"}
 
 	_, err := hostKeyPolicy(Config{}, target)

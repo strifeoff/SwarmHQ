@@ -23,6 +23,7 @@ type inspectTool struct {
 	name, description string
 }
 
+func (i *Inspector) Exhausted() bool { i.mu.Lock(); defer i.mu.Unlock(); return i.remaining <= 0 }
 func (i *Inspector) Tools() []core.Tool {
 	var out []core.Tool
 	for _, pair := range [][2]string{
@@ -87,7 +88,7 @@ func (t inspectTool) Run(ctx context.Context, args json.RawMessage) (string, err
 	case "read_file_range":
 		lines := strings.Split(body, "\n")
 		if !ok || q.Start < 1 || q.Start > len(lines) || q.End < q.Start || q.End-q.Start >= 120 {
-			return "", invalid
+			return "", fmt.Errorf("%w. Укажите start и end от 1 до %d включительно, не более 120 строк за раз", invalid, len(lines))
 		}
 		s = strings.Join(lines[q.Start-1:min(q.End, len(lines))], "\n")
 	case "get_file_summary":

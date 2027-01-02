@@ -133,7 +133,7 @@ func replace(root *os.Root, p string, from, to map[string]string) error {
 
 // Sources and stage outputs form an immutable before/after pair in the job journal.
 func (c *Controller) writePatch(j *Job, undo bool) error {
-	if !undo && !c.developmentAllowed() || !j.AutoApply || j.Spec.Pipeline != "maintenance" || j.Development == nil || !j.Development.passed() || j.Spec.RunOnly || j.backgroundBlender() {
+	if !undo && !c.developmentAllowed() || !j.AutoApply || j.Spec.Pipeline != "maintenance" || j.Development == nil || !j.checkedRevision() || j.Spec.RunOnly || j.backgroundBlender() {
 		return denied
 	}
 	if !undo && (!sourceMatches(c.root, *j) || !maps.Equal(j.VerifiedBase, projectBase(c.root, nil)) || checkChanges(*j, nil) != nil) {

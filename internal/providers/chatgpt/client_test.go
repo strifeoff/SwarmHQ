@@ -20,7 +20,9 @@ import (
 // never reaches the network for a refresh.
 func newTestStore(t *testing.T) *chatgptauth.Store {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	s, err := chatgptauth.Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +124,9 @@ func TestChatStreamFailed(t *testing.T) {
 }
 
 func TestChatStreamNotLoggedIn(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	store, err := chatgptauth.Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -51,6 +51,9 @@ func (c *Controller) replaceReviewer(j *Job, t *Task, cat Catalog) {
 }
 
 func (c *Controller) rebalance(j *Job, t *Task, cat Catalog, now time.Time) {
+	if j.Spec.Desktop && t.Agent == j.Spec.screenOwner() {
+		return
+	}
 	if !j.hybrid() || j.Spec.Strategy == "manual" || t.Kind != "work" || t.Pinned || len(t.Attempts) > 0 || len(t.Changes) > 0 || len(j.Spec.MCP) > 0 && !j.backgroundBlender() {
 		return
 	}

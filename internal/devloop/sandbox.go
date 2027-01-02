@@ -80,7 +80,7 @@ func dockerInput(files map[string]string) (*bytes.Buffer, error) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for p, s := range files {
-		if !fs.ValidPath(p) || !filepath.IsLocal(p) || strings.ContainsAny(p, "\\:\x00") || len(p) > 200 || len(s) > 64<<10 || buf.Len() > 32<<20 {
+		if !fs.ValidPath(p) || !filepath.IsLocal(p) || strings.ContainsAny(p, "\\:\x00") || len(p) > 200 || len(s) > 256<<10 || buf.Len() > 32<<20 {
 			return nil, errors.New("Недопустимый файл контейнера")
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: p, Mode: 0600, Size: int64(len(s)), Typeflag: tar.TypeReg}); err != nil {

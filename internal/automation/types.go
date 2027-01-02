@@ -71,6 +71,9 @@ type Runtime interface {
 	Execute(context.Context, Call, func(string)) (Reply, error)
 }
 type Call struct {
+	Profile         string
+	Desktop         bool
+	DirectTools     []core.ToolSpec
 	RoleGrant       string
 	ClientWorkspace *ClientWorkspace
 	AutoEffort      bool
@@ -93,6 +96,7 @@ type Call struct {
 }
 type Turn struct{ Role, Text string }
 type Reply struct {
+	Events         []Intervention
 	staged         []Change
 	workerDir      string
 	EffortFallback bool
@@ -133,14 +137,16 @@ type Review struct {
 	Report   string `json:"report"`
 }
 type Attempt struct {
-	WorkerDir  string `json:",omitempty"`
-	AutoEffort bool   `json:",omitempty"`
-	Rounds     int    `json:",omitempty"`
-	Class      string `json:",omitempty"`
-	Rejected   string `json:",omitempty"`
-	Diagnostic string `json:",omitempty"`
-	FormatOnly bool   `json:",omitempty"`
-	CanFormat  bool   `json:",omitempty"`
+	Profile                  string `json:",omitempty"`
+	Offloaded, Interventions int    `json:",omitempty"`
+	WorkerDir                string `json:",omitempty"`
+	AutoEffort               bool   `json:",omitempty"`
+	Rounds                   int    `json:",omitempty"`
+	Class                    string `json:",omitempty"`
+	Rejected                 string `json:",omitempty"`
+	Diagnostic               string `json:",omitempty"`
+	FormatOnly               bool   `json:",omitempty"`
+	CanFormat                bool   `json:",omitempty"`
 	// "auto" distinguishes a request without an effort from a legacy attempt.
 	Reasoning                        string   `json:",omitempty"`
 	ThinkingIgnored                  bool     `json:",omitempty"`
@@ -155,6 +161,8 @@ type Attempt struct {
 	Priced                           bool
 }
 type Task struct {
+	Help          string   `json:",omitempty"`
+	Asked         bool     `json:",omitempty"`
 	PendingWrites []Change `json:",omitempty"`
 	Pinned        bool     `json:",omitempty"`
 	Targets       []string `json:",omitempty"`
@@ -167,6 +175,9 @@ type Task struct {
 	Next                        time.Time
 }
 type Spec struct {
+	DesktopRole                          string            `json:",omitempty"`
+	Direct                               *Direction        `json:",omitempty"`
+	DecisionID                           string            `json:",omitempty"`
 	Recall                               []Reference       `json:",omitempty"`
 	Quick, RunOnly, Desktop              bool              `json:",omitempty"`
 	ContextNote                          string            `json:",omitempty"`
@@ -194,6 +205,13 @@ type Clarification struct {
 	Options  []string `json:"options,omitempty"`
 }
 type Job struct {
+	Interventions                                               []Intervention      `json:",omitempty"`
+	Stacks                                                      []string            `json:",omitempty"`
+	DecisionUsage                                               *Check              `json:",omitempty"`
+	Adjustments                                                 int                 `json:",omitempty"`
+	Focus                                                       string              `json:",omitempty"`
+	FocusVersion                                                int64               `json:",omitempty"`
+	Decision                                                    *Directive          `json:",omitempty"`
 	SkillPending                                                bool                `json:",omitempty"`
 	Resources                                                   []Template          `json:",omitempty"`
 	AutoApply, Applied, RolledBack                              bool                `json:",omitempty"`

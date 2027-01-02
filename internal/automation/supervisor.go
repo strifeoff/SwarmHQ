@@ -244,6 +244,7 @@ func (c *Controller) applyCheck(id string, now time.Time, interval time.Duration
 			} else {
 				note += " · без перезапуска"
 			}
+			j.notice(t.ID, "supervisor", source+" · "+note)
 		}
 		lines = append(lines, fmt.Sprintf("%s · %s — %s", j.Team[t.Agent].Name, t.ID, note))
 	}

@@ -53,8 +53,30 @@ func TestBoardBrowser(t *testing.T) {
 		sys := input.Messages[0].Content
 		prompt := input.Messages[len(input.Messages)-1].Content
 		switch {
+		case strings.Contains(prompt, "заявка-demo") && strings.Contains(sys, "Ты оркестратор Agentum"):
+			reply = `{"action":"operator","reason":"Обработка заявки"}`
+		case strings.Contains(prompt, "заявка-demo") && strings.Contains(sys, "Ты Прораб"):
+			reply = `{"summary":"Обработка","question":"","options":[],"tasks":[{"id":"ticket","agent":"chat-0","prompt":"заявка-demo","criteria":"отчёт","depends":[]}]}`
+		case strings.Contains(prompt, "заявка-demo") && strings.Contains(sys, "Проведи приёмку"):
+			reply = `{"accepted":true,"report":"Заявка проверена"}`
+		case strings.Contains(prompt, "заявка-demo"):
+			reply = `{"result":"отчёт","changes":[]}`
+		case strings.Contains(sys, "Ты оркестратор Agentum"):
+			if strings.Contains(prompt, "онлайн покер") {
+				reply = `{"action":"ask_user","reason":"Уточнить платформу","scope":"new","text":"На какой платформе?","options":["Платформа Windows","В браузере"]}`
+			} else if strings.Contains(prompt, "Вынеси модуль") {
+				reply = `{"action":"delegate_task","reason":"Добавить этап","tasks":[{"id":"extra","agent":"chat-1","prompt":"Выделить модуль","criteria":"Собрать","depends":["demo"]}]}`
+			} else {
+				reply = `{"action":"reply","text":"Обсудим варианты"}`
+			}
 		case strings.Contains(sys, "Ты Прораб"):
-			if strings.Contains(prompt, "Платформа Windows") && strings.Contains(prompt, "На какой платформе?") {
+			if strings.Contains(prompt, "перенос запроса") {
+				if strings.Contains(prompt, "Простой прототип") {
+					reply = `{"summary":"Переданный план","question":"","tasks":[{"id":"demo","agent":"chat-0","prompt":"создать прототип","depends":[],"priority":1,"criteria":"запускается"}]}`
+				} else {
+					reply = `{"summary":"Прототип","question":"Какой объём?","options":[],"tasks":[]}`
+				}
+			} else if strings.Contains(prompt, "Платформа Windows") && strings.Contains(prompt, "На какой платформе?") {
 				reply = `{"summary":"План разработки","question":"","options":[],"tasks":[{"id":"build","agent":"chat-1","prompt":"создать файл","depends":[],"priority":1,"criteria":"валидный код"}]}`
 			} else {
 				reply = `{"summary":"Уточнение","question":"На какой платформе?","options":["Платформа Windows","В браузере"],"tasks":[]}`
@@ -84,7 +106,7 @@ func TestBoardBrowser(t *testing.T) {
 				return
 			}
 		}
-		if strings.Contains(sys, "Выполни указанное поручение") {
+		if strings.Contains(sys, "Выполни указанное поручение") && !strings.Contains(prompt, "заявка-demo") {
 			if attempts.Add(1) == 1 {
 				if input.Effort != "medium" {
 					t.Errorf("wrong automatic effort: %q", input.Effort)
@@ -189,9 +211,9 @@ func TestBoardBrowser(t *testing.T) {
 	step("optimization defaults", chromedp.Reload(), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.Click(css("#settings-open")), chromedp.WaitVisible(css("#tab-economy")), chromedp.Click(css("#tab-economy")), chromedp.WaitVisible(css(".eco-modes [data-mode=balanced][aria-pressed=true]")))
 	step("change profile", chromedp.Click(css(".eco-modes [data-mode=economy]")), poll(`document.querySelector('.eco-save')?.textContent.includes('Сохранено') && document.querySelector('#eco-Context').value==='4000'`))
 	step("restore profile", chromedp.Reload(), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.Click(css("#settings-open")), chromedp.WaitVisible(css("#tab-economy")), chromedp.Click(css("#tab-economy")), chromedp.WaitVisible(css(".eco-modes [data-mode=economy][aria-pressed=true]")), chromedp.Click(css(".eco-modes [data-mode=balanced]")), poll(`document.querySelector('.eco-save')?.textContent.includes('Сохранено')`))
-	step("chat", chromedp.Reload(), chromedp.WaitVisible(css("#chat-workflow")),
+	step("chat", chromedp.EmulateViewport(1660, 940), chromedp.Reload(), chromedp.WaitVisible(css("#chat-workflow")),
 		chromedp.WaitVisible(css("#roles .role-card.main")),
-		chromedp.SendKeys(css("#prompt"), "Hello"), chromedp.Click(css("#send")),
+		chromedp.SendKeys(css("#prompt"), "Hello"), chromedp.Evaluate[chromedp.Void](`window.chatWorkflow.availability(false,"");document.getElementById("send").click()`),
 		chromedp.Click(css("#roles .role-card.main")), poll(`document.querySelector('#drawer-thinking pre')?.textContent.includes('Проверяю приветствие')`))
 	close(finishChat)
 	step("remove live text", poll(`!document.querySelector('#drawer-thinking pre')`), chromedp.Click(css("#drawer-close")))
@@ -203,13 +225,13 @@ func TestBoardBrowser(t *testing.T) {
 	step("duplicate role", chromedp.Click(css("#roles .role-card.add")), chromedp.WaitVisible(css(".role-picker-item.in-chat")),
 		chromedp.Click(css(".role-picker-item.in-chat")),
 		poll(`[...document.querySelectorAll('#roles .role-card-title')].some(item=>item.textContent==='Кодер 2')`))
-	step("developer in chat", chromedp.Click(css(`label:has(input[value=developer]) span`)), chromedp.SendKeys(css("#prompt"), "Сделай демонстрацию"),
+	step("developer in chat", chromedp.Reload(), chromedp.WaitVisible(css("#dev-library")), poll(`!document.querySelector(".chat-modes")&&["dev-web","dev-recall","chat-facts","chat-external"].every(id=>document.getElementById(id).checked)&&!document.getElementById("dev-screen").checked`), chromedp.SendKeys(css("#prompt"), "Так давай сделаем онлайн покер техасский холдем чтоб мы с друзьями могли норм сыграть"),
 		chromedp.Click(css("#send")), chromedp.WaitVisible(css(".chat-run-reply")))
 	step("options and focus", chromedp.Click(css(".chat-options button")),
 		chromedp.Evaluate[chromedp.Void](`(async()=>{const t=document.querySelector('.chat-run-reply');await refresh();await refresh();if(t!==document.activeElement||t.value!=='Платформа Windows'||!t.isConnected)throw Error('draft or focus lost');return {}})()`, chromedp.EvalAwaitPromise))
 	step("clarify in thread", chromedp.Click(css(".chat-run-actions button")),
 		poll(`document.querySelector('.chat-run-state')?.textContent === 'План готов к согласованию'`))
-	step("graph", chromedp.WaitVisible(css(".flow-node")), poll(`document.querySelectorAll('.flow-node').length===2 && document.querySelectorAll('.flow-canvas path').length===1`))
+	step("graph", chromedp.Click(css("#work-graph")), chromedp.WaitVisible(css(".flow-node")), poll(`!document.querySelector("#messages .flow-node")&&document.querySelector(".flow-node:last-child").offsetTop>document.querySelector(".flow-node").offsetTop`), poll(`document.querySelectorAll('.flow-node').length===2 && document.querySelectorAll('.flow-canvas path').length===1`))
 	step("inspect transfer", chromedp.Click(css(".flow-node:last-child")), chromedp.WaitVisible(css(".flow-inspect")),
 		poll(`document.querySelector('.flow-inspect').textContent.includes('Кодер → Кодер 2')`))
 	step("wide chat", chromedp.EmulateViewport(1660, 940), poll(`Math.abs(document.querySelector('.msg.user').getBoundingClientRect().right-document.querySelector('#composer').getBoundingClientRect().right)<22`))
@@ -252,7 +274,7 @@ func TestBoardBrowser(t *testing.T) {
 	step("hybrid board", poll(`document.querySelector('.team-owner').textContent.includes('demo.go')&&document.querySelector('.team-feed').textContent.includes('Проверен demo.go')`))
 	step("token details", poll(`document.querySelector('.eco-usage table')?.textContent.includes("Приёмка")&&document.querySelector('.eco-files')?.textContent.includes("demo.go")`))
 	step("volatile reasoning", poll(`!document.body.textContent.includes('результат сборки')&&!JSON.stringify(localStorage).includes('результат сборки')&&!JSON.stringify(localStorage).includes('Проверяю приветствие')`))
-	step("save draft without approval", chromedp.Click(css(".run-file-controls button")),
+	step("save draft without approval", chromedp.Click(css("#work-task")), chromedp.Click(css(".run-file-controls button")),
 		poll(`document.querySelector('.run-file-status.saved')?.textContent.includes('Agentum-draft-') && document.querySelector('.chat-run-state')?.textContent==='Результат готов к приёмке'`))
 	copies, err := filepath.Glob(filepath.Join(dir, "Agentum-draft-*", "demo.go"))
 	if err != nil || len(copies) != 1 {
@@ -263,13 +285,25 @@ func TestBoardBrowser(t *testing.T) {
 	}
 	step("accept", chromedp.Click(css(".chat-run-actions button")),
 		poll(`document.querySelector('.chat-run-state')?.textContent === 'Готово'`))
-	step("restore run", chromedp.Reload(), chromedp.WaitVisible(css(".chat-run")),
+	step("restore run", chromedp.Reload(), chromedp.WaitVisible(css(".work-link")), chromedp.Click(css(".work-link")),
 		poll(`document.querySelector('.chat-run-state')?.textContent === 'Готово'`))
 	step("restore history and graph", poll(`document.querySelector('.chat-run-reply-sent')?.textContent.includes('Платформа Windows')&&document.querySelectorAll('.flow-node').length===4&&document.querySelector('.team-feed')?.textContent.includes('Проверен demo.go')`))
-	step("MCP role", chromedp.Click(css("#roles .role-card.add")), chromedp.Click(css("#role-mcp")), chromedp.WaitVisible(css("#integration-body textarea")), chromedp.Click(css("#integration-close")))
-	step("operator link", chromedp.Click(css(`label:has(input[value=operator]) span`)), chromedp.Click(css("#operator-link")),
+	step("single to team", chromedp.SendKeys(css("#prompt"), "Обсудим перенос запроса"), chromedp.Click(css("#send")),
+		chromedp.WaitVisible(css(".dev-handoff button")), chromedp.Click(css(".dev-handoff button")),
+		poll(`document.querySelector('#dev-route').value==='new'&&document.querySelector('#prompt').value==='Обсудим перенос запроса'&&!document.querySelector('.dev-single .flow-node')`))
+	step("choices without model options", chromedp.Click(css("#send")), chromedp.WaitVisible(css(".chat-run-reply")),
+		poll(`document.querySelectorAll('.chat-options button').length===2&&document.querySelector('#dev-route').value==='auto'`))
+	step("typed clarification keeps graph", chromedp.SendKeys(css("#prompt"), "Простой прототип"), chromedp.Click(css("#send")),
+		poll(`document.querySelector('#work-body .chat-run:not([hidden]) .chat-run-state')?.textContent==='План готов к согласованию'&&[...document.querySelectorAll('.flow-node')].at(-1)?.textContent.includes('Кодер 2')&&document.querySelectorAll('.dev-single').length===1`))
+	step("extend existing graph", chromedp.SendKeys(css("#prompt"), "Вынеси модуль"), chromedp.Click(css("#send")), chromedp.WaitVisible(css("#confirm-yes")), chromedp.Click(css("#confirm-yes")),
+		poll(`document.querySelector('.flow-node[data-task=extra]')?.textContent.includes('Кодер 2')`))
+	step("MCP role", chromedp.WaitNotVisible(css("#confirm-yes")), chromedp.Click(css("#roles .role-card.add")))
+	step("MCP choose", chromedp.WaitVisible(css("#role-mcp")), chromedp.Click(css("#role-mcp")))
+	step("MCP setup", chromedp.WaitVisible(css("#integration-body textarea")), chromedp.Click(css("#integration-close")))
+	step("operator link", chromedp.Click(css("#work-settings summary")), chromedp.Click(css("#operator-link")),
 		chromedp.WaitVisible(css("#integration-body .primary")), chromedp.Click(css("#integration-body .primary")),
 		chromedp.WaitVisible(css("#integration-body textarea[readonly]")), chromedp.Click(css("#integration-close")))
+	step("automatic operator", chromedp.WaitNotVisible(css("#integrations")), chromedp.SendKeys(css("#prompt"), "заявка-demo"), chromedp.Click(css("#send")), poll(`document.querySelector("#messages").textContent.includes("Оператор")&&document.querySelector("#messages").textContent.includes("Заявка проверена")&&document.querySelector("#work-body").textContent.includes("приоритет 50")`))
 	step("auto save provider", chromedp.Click(css("#settings-open")), chromedp.WaitVisible(css(".provider-row")),
 		chromedp.Evaluate[chromedp.Void](`(()=>{settingsDoc.providers[0].pricing.inputPer1M=4;settingsAutosave('form');return {}})()`),
 		poll(`document.querySelector('#settings-modal-status')?.textContent.toLowerCase().includes('сохранен')`))

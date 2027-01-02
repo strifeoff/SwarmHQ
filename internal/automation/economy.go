@@ -7,6 +7,7 @@ import (
 
 // Per-project settings. Models are selected only from the pinned team.
 type Optimization struct {
+	Profiles                                    map[string]string `json:",omitempty"`
 	Version                                     int64
 	Mode, LocalModel                            string
 	Context, Minutes, Escalate                  int
@@ -29,12 +30,21 @@ func preset(mode string) Optimization {
 	return o
 }
 func (o Optimization) normalized() (Optimization, error) {
+	if len(o.Profiles) > 64 {
+		return o, invalid
+	}
+	for model, profile := range o.Profiles {
+		if model == "" || len(model) > 512 || profile != "compact" && profile != "balanced" && profile != "strict" {
+			return o, invalid
+		}
+	}
 	if len(o.LocalModel) > 512 {
 		return o, invalid
 	}
 	switch o.Mode {
 	case "economy", "balanced", "quality":
 		p := preset(o.Mode)
+		p.Profiles = o.Profiles
 		p.LocalModel = o.LocalModel
 		o = p
 	case "custom":
@@ -128,6 +138,9 @@ func (j Job) usage() map[string]*Charges {
 		attempts(t.Kind, t.Attempts)
 	}
 	attempts("review", j.PriorReview)
+	if check := j.DecisionUsage; check != nil {
+		add("direct", j.Spec.Lead, check.Class, check.Input, check.Output, check.Estimated)
+	}
 	for _, check := range j.Checks {
 		add("monitor", j.Spec.Lead, check.Class, check.Input, check.Output, check.Estimated)
 	}

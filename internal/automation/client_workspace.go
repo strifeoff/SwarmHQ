@@ -131,8 +131,8 @@ func (t clientTool) Run(ctx context.Context, args json.RawMessage) (string, erro
 			}
 		}
 		next := mergeRevision(w.staged, []Change{f})
-		if len(payload(next)) > 128<<10 {
-			return "", errors.New("объём файлов этапа превышает 128 КиБ")
+		if len(payload(next)) > MaxAnswerBytes {
+			return "", errors.New("объём файлов этапа превышает 2 МиБ")
 		}
 		if len(next) > 12 {
 			return "", errors.New("до 12 файлов за этап")

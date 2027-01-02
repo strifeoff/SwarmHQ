@@ -24,6 +24,7 @@ type Development struct {
 	Repairs                 int
 }
 type Trial struct {
+	Revision        string `json:",omitempty"`
 	Task, Directory string
 	devloop.Result
 }
@@ -143,7 +144,9 @@ func (c *Controller) startVerification(key string, j Job, t *Task) {
 	t.State = "running"
 	t.Reason = ""
 	j.Stage = "verification"
-	trial := Trial{Task: t.ID, Directory: filepath.Join(c.root, name)}
+	j.Stacks = stackNames(candidateFiles(j))
+	j.notice(t.ID, "verify", "Проверка текущей версии · "+strings.Join(j.Stacks, ", "))
+	trial := Trial{Revision: j.revision(), Task: t.ID, Directory: filepath.Join(c.root, name)}
 	if j.backgroundBlender() {
 		trial.Directory = c.blenderWork(j)
 		t.Prompt = "Проверка сохранённых сцен и результатов рендера в Blender"
@@ -249,10 +252,20 @@ func (c *Controller) finishVerification(key string, l *lease, res devloop.Result
 		j.Report = t.Result
 		j.Reason = "check_failed"
 	case !res.Passed:
+		j.notice(t.ID, "gate", "Приёмка отложена · проверка не прошла")
 		t.Reason = "check_failed"
 		last.Reason = t.Reason
 		queueRepair(&j, t, t.Result)
 	case res.Passed:
+		if !j.checkedRevision() {
+			t.State = "failed"
+			t.Reason = "revision_changed"
+			j.State = "blocked"
+			j.Reason = t.Reason
+			j.notice(t.ID, "gate", "Проект изменился во время проверки. Повторите запуск.")
+			break
+		}
+		j.notice(t.ID, "verified", "Проверки пройдены на текущей версии")
 		if len(bases) > 0 {
 			j.VerifiedBase = bases[0]
 		}

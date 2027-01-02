@@ -36,6 +36,7 @@ $list=@(foreach($a in $els){
  $c=$a.Current
  if($c.IsPassword -or !$c.IsEnabled -or $c.IsOffscreen){continue}
  $kind=$c.ControlType.ProgrammaticName.Split('.')[-1]
+ if($kind -eq 'Pane' -and $c.ClassName -eq 'Button'){$kind='Button'}
  if($kind -notin 'Button','CheckBox','RadioButton','MenuItem','ComboBox','TabItem','Hyperlink','ListItem'){continue}
  $b=$c.BoundingRectangle
  if($b.Width -lt 3 -or $b.Height -lt 3 -or !$c.Name -or $c.Name.Length -gt 72){continue}

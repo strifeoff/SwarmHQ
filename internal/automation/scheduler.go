@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -59,7 +60,7 @@ type ready struct {
 }
 
 func (j Job) ready(t Task, now time.Time) bool {
-	if t.State != "ready" || now.Before(t.Next) {
+	if t.State != "ready" || t.Help != "" || now.Before(t.Next) {
 		return false
 	}
 	for _, d := range t.Depends {
@@ -207,7 +208,7 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 		}
 		t.State = "running"
 		t.Reason = ""
-		attempt := Attempt{ID: uuid.NewString(), Agent: t.Agent, Model: p.Ref, Worker: p.Worker, Start: time.Now().UTC(), Strategy: t.Strategy}
+		attempt := Attempt{Profile: j.ruleProfile(p), ID: uuid.NewString(), Agent: t.Agent, Model: p.Ref, Worker: p.Worker, Start: time.Now().UTC(), Strategy: t.Strategy}
 		attempt.FormatOnly = t.pendingFormat()
 		attempt.Class = p.Class
 		if j.hybrid() && a.Reasoning == "" {
@@ -219,6 +220,15 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			if attempt.Reasoning == "" {
 				attempt.Reasoning = "auto"
 			}
+		}
+		if t.Kind == "work" || t.Kind == "plan" || t.Kind == "repair" {
+			j.Stacks = stackNames(candidateFiles(j))
+			if len(j.Stacks) > 0 && !slices.Equal(j.Stacks, c.jobs[j.ID].Stacks) {
+				j.notice(t.ID, "stack", "Определён стек · "+strings.Join(j.Stacks, ", "))
+			}
+		}
+		if t.Kind == "review" || t.Kind == "peer" {
+			j.notice(t.ID, "review", "Ревью в чистом контексте · только чтение")
 		}
 		t.Attempts = append(t.Attempts, attempt)
 		if c.save(&j, "task.assigned") != nil {
@@ -243,12 +253,14 @@ func (c *Controller) dispatch(cat Catalog, now time.Time) {
 			call.System += "\nЭтап возобновлён. До повторения операций проверь текущее состояние и уже созданные файлы. Сохрани результаты предыдущих исполнителей. Не повторяй завершённые действия."
 		}
 		if !attempt.FormatOnly && (t.Kind == "work" || t.Kind == "repair" || t.Kind == "plan" || t.Kind == "single") {
-			if !j.Spec.Desktop || t.Agent == j.Spec.Lead {
+			if !j.Spec.Desktop || t.Agent == j.Spec.screenOwner() || t.Agent == j.Spec.Lead {
 				call.RoleGrant = j.Spec.RoleGrant
+				call.Desktop = j.Spec.Desktop && t.Agent == j.Spec.screenOwner() && t.Kind != "plan"
 			}
 		}
 		c.configureBlender(&j, t, &call)
 		c.configureClientWorkspace(j, *t, &call, attempt.FormatOnly)
+		j.applyRules(&call, *t, attempt.FormatOnly)
 		call.ToolDigest = func(digest string) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -329,6 +341,13 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 	last.Output = reply.Output
 	last.Tools = l.toolLog
 	last.Rounds = reply.Rounds
+	for _, e := range reply.Events {
+		e.Task = t.ID
+		e.Model = last.Model
+		j.addNotice(e)
+		last.Offloaded += e.Bytes
+		last.Interventions++
+	}
 	last.Diagnostic = reply.Diagnostic
 	if reply.EffortFallback {
 		last.Reasoning = "auto"
@@ -346,7 +365,7 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 		last.Cost = (float64(reply.Input)*p.InputPrice + float64(reply.Output)*p.OutputPrice) / 1e6
 	}
 	event := "task.completed"
-	if t.Kind == "audit" && c.ctx.Err() == nil && (runErr != nil || strings.TrimSpace(reply.Text) == "" || len(reply.Text) > 128<<10) {
+	if t.Kind == "audit" && c.ctx.Err() == nil && (runErr != nil || strings.TrimSpace(reply.Text) == "" || len(reply.Text) > MaxAnswerBytes) {
 		t.State = "done"
 		t.Reason = "audit_skipped"
 		last.Reason = t.Reason
@@ -368,6 +387,7 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 			reason = "blender_error"
 		case errors.Is(runErr, ErrResponseSize):
 			reason = "response_size"
+			last.Diagnostic = "Достигнут защитный предел 2 МиБ на ответ. Сократите объём одного поручения."
 		case errors.Is(runErr, ErrMCP):
 			reason = "mcp_disconnected"
 		case l.intervention != "" && errors.Is(runErr, context.Canceled):
@@ -398,6 +418,14 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 		case errors.Is(runErr, context.Canceled):
 			reason = "interrupted"
 		}
+		if reason == "invalid_output" || reason == "no_progress" || reason == "response_size" || reason == "step_limit" {
+			rule := reason
+			if _, ok := runErr.(editMismatch); ok {
+				rule = "edit_mismatch"
+			}
+			j.notice(t.ID, rule, map[string]string{"invalid_output": "Проверка формата отклонила ответ", "no_progress": "Повтор действий без прогресса", "edit_mismatch": "Запрошена точная замена по текущему содержимому", "response_size": "Ответ слишком велик", "step_limit": "Не хватило шагов"}[rule])
+			last.Interventions++
+		}
 		last.Reason = reason
 		if last.Diagnostic == "" && reason == "provider_error" {
 			last.Diagnostic = fmt.Sprintf("Тип ошибки %T · обращений к модели %d", runErr, last.Rounds)
@@ -410,7 +438,7 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 			j.Reason = reason
 			t.State = "interrupted"
 		} else if t.allocations() <= j.Team[t.Agent].Limits.Timing().Retries &&
-			(t.pendingFormat() || !last.FormatOnly && len(j.Spec.MCP) == 0 && j.Spec.RoleGrant == "" && (reason == "strategy_changed" || reason == "first_token_timeout" || reason == "stream_idle" || reason == "timeout" || reason == "run_timeout" ||
+			(t.pendingFormat() || !last.FormatOnly && len(j.Spec.MCP) == 0 && j.Spec.RoleGrant == "" && ((t.allocations() == 1 && (reason == "no_progress" || reason == "response_size" || reason == "step_limit") && j.safeStrategyRetry(t, last)) || reason == "strategy_changed" || reason == "first_token_timeout" || reason == "stream_idle" || reason == "timeout" || reason == "run_timeout" ||
 				p.Class == "local" && reason == "provider_error")) {
 			if t.Kind == "work" && !t.pendingFormat() {
 				t.Strategy = alternate(t.Strategy)
@@ -420,6 +448,7 @@ func (c *Controller) finish(key string, l *lease, p Placement, reply Reply, runE
 			}
 			t.State = "ready"
 			t.Next = time.Now().Add(time.Duration(1<<min(t.allocations(), 5)) * time.Second)
+			j.notice(t.ID, "retry", "Повтор · "+map[string]string{"compact": "компактный ответ", "by_file": "по файлам", "": "восстановление шага"}[t.Strategy])
 			event = "task.retry_wait"
 		} else {
 			j.State = "blocked"

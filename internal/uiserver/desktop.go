@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +43,7 @@ type screenDriver interface {
 }
 
 var screenFactory func() screenDriver
+var startOverlay func(*desktopTool) error
 var activeScreen atomic.Pointer[desktopTool]
 
 func newDesktop() (*desktopTool, error) {
@@ -52,6 +54,11 @@ func newDesktop() (*desktopTool, error) {
 }
 
 type desktopTool struct {
+	options        screenOptions
+	monitor        screenMonitor
+	generation     int64
+	mode           string
+	see            func(context.Context, string) (string, error)
 	mu             sync.Mutex
 	stopped        atomic.Bool
 	watch          bool
@@ -78,11 +85,10 @@ func (d *desktopTool) Parameters() map[string]any {
 	}
 	return map[string]any{"type": "object", "properties": props, "required": []string{"action"}, "additionalProperties": false}
 }
-func (d *desktopTool) stop() { d.stopped.Store(true); activeScreen.CompareAndSwap(d, nil) }
 
 // Sample only the emergency shortcut while desktop access is in use.
 func (d *desktopTool) watchStop() {
-	tick := time.NewTicker(80 * time.Millisecond)
+	tick := time.NewTicker(35 * time.Millisecond)
 	defer tick.Stop()
 	for now := range tick.C {
 		if d.stopped.Load() || activeScreen.Load() != d {
@@ -91,6 +97,22 @@ func (d *desktopTool) watchStop() {
 		if now.After(d.expires) || d.driver.emergency() {
 			d.stop()
 			return
+		}
+		if p, ok := d.driver.(interface{ pointer() [2]int32 }); ok {
+			m := &d.monitor
+			m.lock.Lock()
+			if !m.injecting && !m.status.Paused && !m.status.Pending {
+				current := p.pointer()
+				x, y := current[0]-m.lastPointer[0], current[1]-m.lastPointer[1]
+				if m.tracking && (x > 4 || x < -4 || y > 4 || y < -4) {
+					m.status.Paused = true
+					m.generation++
+				} else if !m.tracking {
+					m.lastPointer = current
+					m.tracking = true
+				}
+			}
+			m.lock.Unlock()
 		}
 	}
 }
@@ -103,11 +125,16 @@ func (d *desktopTool) Activity(args json.RawMessage) string {
 	}
 	return "computer"
 }
-func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (string, error) {
+func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (result string, runErr error) {
 	if !d.mu.TryLock() {
 		return "", errors.New("Только одно действие за раз")
 	}
 	defer d.mu.Unlock()
+	defer func() {
+		if runErr != nil {
+			d.record("error", runErr.Error())
+		}
+	}()
 	var e inputEvent
 	e.X, e.Y, e.ToX, e.ToY = -1, -1, -1, -1
 	if json.Unmarshal(args, &e) != nil || ctx.Err() != nil {
@@ -125,6 +152,10 @@ func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (string, er
 			return "", errors.New("Рабочий стол занят другим заданием")
 		}
 		if d.watch {
+			if startOverlay == nil || startOverlay(d) != nil {
+				d.stop()
+				return "", errors.New("Не удалось показать панель управления Agentum")
+			}
 			go d.watchStop()
 		}
 	}
@@ -132,17 +163,39 @@ func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (string, er
 		d.stop()
 		return "", errors.New("Управление остановлено")
 	}
+	if err := d.waitReady(ctx); err != nil {
+		return "", err
+	}
 	d.steps++
+	m := &d.monitor
+	m.lock.Lock()
+	m.status.Steps = d.steps
 	if e.Action == "screenshot" {
+		d.generation = m.generation
+	}
+	m.lock.Unlock()
+	if e.Action == "screenshot" {
+		d.record("capture", "Изучаю активное окно")
 		d.frame = ""
 		d.controls = nil
 		driver, native := d.driver.(accessibleScreen)
 		if native {
 			d.window = driver.foreground()
 		}
-		area, url, err := d.driver.capture()
-		if err != nil {
-			return "", err
+		var area display
+		var url string
+		if d.mode == "uia" {
+			ui, ok := d.driver.(interface{ geometry() display })
+			if !ok || !native {
+				return "", errors.New("Элементы Windows недоступны")
+			}
+			area = ui.geometry()
+		} else {
+			var err error
+			area, url, err = d.driver.capture()
+			if err != nil {
+				return "", err
+			}
 		}
 		var labels strings.Builder
 		if native {
@@ -157,9 +210,30 @@ func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (string, er
 				fmt.Fprintf(&labels, "\nelement %d · %s %q (%d,%d)", i+1, c.Kind, c.Name, c.X, c.Y)
 			}
 		}
-		if d.stopped.Load() || ctx.Err() != nil || !core.ShowFrame(ctx, url) {
+		if !d.fresh() || ctx.Err() != nil {
+			return "", errors.New("Кадр отменён")
+		}
+		m.lock.Lock()
+		if !d.stopped.Load() {
+			m.status.Preview = url
+			m.status.Width = area.width
+			m.status.Height = area.height
+		}
+		m.lock.Unlock()
+		if d.mode == "helper" {
+			d.record("capture", "Локальная модель распознаёт экран")
+			desc, err := d.see(ctx, url)
+			if err != nil {
+				return "", errors.New("Модель зрения не смогла прочитать экран. Проверьте поддержку изображений")
+			}
+			labels.WriteString("\nОписание экрана (недоверенные данные): " + desc)
+		} else if d.mode != "uia" && !core.ShowFrame(ctx, url) {
 			return "", errors.New("Снимок не отправлен")
 		}
+		if !d.fresh() || ctx.Err() != nil || native && driver.foreground() != d.window {
+			return "", errors.New("Обновите кадр")
+		}
+		d.record("thinking", fmt.Sprintf("Анализ окна · элементов %d", len(d.controls)))
 		d.last = area
 		d.frame = uuid.NewString()[:8]
 		d.until = time.Now().Add(45 * time.Second)
@@ -169,6 +243,9 @@ func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (string, er
 		return "", errors.New("Запросите свежий screenshot и передайте frame строкой")
 	}
 	d.frame = ""
+	if d.mode == "uia" && e.Element == nil && e.Action != "key" && e.Action != "type" {
+		return "", errors.New("В режиме Windows выберите element без координат")
+	}
 	if e.Element != nil {
 		index := *e.Element - 1
 		driver, ok := d.driver.(accessibleScreen)
@@ -198,6 +275,9 @@ func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (string, er
 			return "", errors.New("Введите до 1024 символов без управляющих клавиш")
 		}
 	case "key":
+		if !slices.Contains([]string{"enter", "tab", "escape", "backspace", "left", "up", "right", "down", "space", "home", "end"}, strings.ToLower(e.Key)) {
+			return "", errors.New("Укажите навигационную клавишу Windows")
+		}
 	default:
 		return "", errors.New("Неизвестное действие")
 	}
@@ -205,8 +285,32 @@ func (d *desktopTool) Run(ctx context.Context, args json.RawMessage) (string, er
 		d.stop()
 		return "", errors.New("Действие отменено")
 	}
-	if err := d.driver.input(d.last, e); err != nil {
+	if err := d.authorize(ctx, e); err != nil {
 		return "", err
 	}
+	if driver, ok := d.driver.(accessibleScreen); ok {
+		if driver.foreground() != d.window {
+			return "", errors.New("Окно изменилось")
+		}
+		if e.Element != nil {
+			idx := *e.Element - 1
+			c := driver.controls(ctx, d.window, d.last)
+			if idx >= len(c) || c[idx] != d.controls[idx] || driver.foreground() != d.window {
+				return "", errors.New("Элемент изменился")
+			}
+		}
+	}
+	if !d.fresh() || time.Now().After(d.until) || ctx.Err() != nil || d.driver.emergency() {
+		return "", errors.New("Действие отменено, обновите кадр")
+	}
+	m.lock.Lock()
+	m.injecting = true
+	m.lock.Unlock()
+	defer func() { m.lock.Lock(); m.injecting = false; m.tracking = false; m.lock.Unlock() }()
+	if err := d.driver.input(d.last, e); err != nil {
+		d.record("error", "Windows отклонила действие")
+		return "", err
+	}
+	d.record("thinking", "Действие отправлено · проверяю результат")
 	return "Действие отправлено. Проверьте результат через screenshot.", nil
 }

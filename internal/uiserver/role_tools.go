@@ -29,7 +29,8 @@ type sshTarget struct {
 }
 
 type roleAccess struct {
-	Web, Desktop bool `json:",omitempty"`
+	Screen       *screenOptions `json:",omitempty"`
+	Web, Desktop bool           `json:",omitempty"`
 	SSH          *sshTarget
 	Image        string
 }
@@ -126,6 +127,9 @@ func (a roleAccess) tools() ([]core.Tool, error) {
 		d, err := newDesktop()
 		if err != nil {
 			return nil, err
+		}
+		if a.Screen != nil {
+			d.options = *a.Screen
 		}
 		tools = append(tools, d)
 	}

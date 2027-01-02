@@ -140,6 +140,14 @@ func (c *Controller) StopDesktop(id string) {
 	defer c.mu.Unlock()
 	c.revokeScreen(c.jobs[id])
 }
+func (c *Controller) DesktopGrant(id string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if j, ok := c.jobs[id]; ok && j.Spec.Desktop {
+		return j.Spec.RoleGrant
+	}
+	return ""
+}
 func (c *Controller) revokeScreen(j Job) {
 	if j.Spec.Desktop {
 		if r, ok := c.runtime.(interface{ StopDesktop(string) }); ok {
@@ -214,6 +222,11 @@ func (c *Controller) View(ctx context.Context, withCatalog bool) (View, error) {
 	}
 	for _, j := range c.jobs {
 		// Large inputs and generated files are fetched only on explicit inspection.
+		if j.Spec.Direct != nil && j.State == "completed" && j.Decision != nil && j.Decision.Action != "reply" && j.Decision.Action != "request_permission" {
+			continue
+		}
+		j.Focus = ""
+		j.Decision = nil
 		j.Resources = nil
 		j.Sources = nil
 		j.Development = nil
@@ -261,6 +274,7 @@ func (c *Controller) get(id string, chat bool) (Job, error) {
 		return Job{}, missing
 	}
 	out := clone(j)
+	out.Decision.normalizePermission()
 	out.Resources = nil
 	if chat && !j.RolledBack {
 		out.SkillPending = c.library["learn-"+id].State == "pending"
@@ -377,6 +391,12 @@ func (c *Controller) create(spec Spec, cat Catalog, id string) (Job, error) {
 		}
 	}
 	j.configure(c.options, cat)
+	if err := c.initDirection(&j); err != nil {
+		return Job{}, err
+	}
+	if err := c.linkDirection(&j); err != nil {
+		return Job{}, err
+	}
 	j.Version = 1
 	return j, nil
 }
@@ -415,7 +435,7 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 	fingerprint := checksum([]byte(payload(r)))
 	var cat Catalog
 	switch r.Action {
-	case "agent", "start", "schedule", "trigger", "edit":
+	case "agent", "start", "schedule", "trigger", "edit", "allow_desktop":
 		cat = c.runtime.Catalog(ctx)
 	case "resume", "answer", "approve", "sync_reasoning", "develop":
 		if local, ok := c.runtime.(interface{ LocalCatalog(context.Context) Catalog }); ok && !(r.Action == "develop" && r.ClientTools) {
@@ -510,6 +530,13 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 			return "", invalid
 		}
 		j, err = c.create(r.Spec, cat, id)
+	case "allow_desktop", "deny_desktop":
+		prev, ok := c.jobs[id]
+		if !ok {
+			return "", missing
+		}
+		j = clone(prev)
+		err = j.decideDesktop(r, cat)
 	case "publish":
 		prev, ok := c.jobs[id]
 		if !ok || prev.Version != r.Version || prev.State != "completed" || prev.Published {
@@ -623,7 +650,7 @@ func (c *Controller) Command(ctx context.Context, r Request) (string, error) {
 		if j.terminal() || j.State == "paused" {
 			c.revokeScreen(j)
 		}
-		if r.Action == "amend" || r.Action == "hold_step" {
+		if r.Action == "amend" || r.Action == "hold_step" || r.Action == "direct_apply" {
 			for _, l := range c.active {
 				if l.Job == id {
 					if t := j.task(l.Task); t == nil || t.State != "running" {
@@ -690,9 +717,14 @@ func (c *Controller) control(j *Job, r Request) error {
 		}
 	}
 	switch r.Action {
+	case "direct_apply":
+		return c.applyDirective(j, r.Value)
 	case "amend":
 		return amend(j, r)
 	case "hold_step", "resume_step", "remove_step":
+		if j.coordinating() {
+			return conflict
+		}
 		return editStep(j, r)
 	case "develop":
 		if r.Sandbox && (r.ClientTools || r.Blender || j.Spec.Desktop || j.Spec.RoleGrant != "" || len(j.Spec.MCP) > 0) {
@@ -815,6 +847,9 @@ func (c *Controller) control(j *Job, r Request) error {
 		j.Tasks[0].State = "ready"
 		j.Tasks[0].Result = ""
 	case "assign":
+		if j.coordinating() {
+			return conflict
+		}
 		if j.State != "waiting_plan" && j.State != "blocked" && j.State != "paused" && !(j.State == "running" && j.Spec.Mode == Developer && j.task(r.Task) != nil && j.task(r.Task).Kind == "work") {
 			return conflict
 		}
@@ -843,7 +878,7 @@ func (c *Controller) control(j *Job, r Request) error {
 		case "waiting_plan":
 			j.State = "running"
 		case "waiting_release":
-			if j.Development != nil && !j.Development.passed() {
+			if j.Development != nil && !j.checkedRevision() {
 				return conflict
 			}
 			j.State = "completed"

@@ -15,7 +15,11 @@ import (
 // TestChatGPTStatusAndLogout checks that the status reports the stored
 // sign-in and the logout clears it.
 func TestChatGPTStatusAndLogout(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	// os.UserHomeDir uses USERPROFILE on Windows. Do not discover a real
+	// Codex CLI session while exercising the empty-store and logout paths.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	store, err := chatgptauth.Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +36,7 @@ func TestChatGPTStatusAndLogout(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.LoggedIn {
-		t.Errorf("empty store reported a sign-in: %+v", view)
+		t.Error("empty store reported a sign-in")
 	}
 
 	if err := store.Set(chatgptauth.Tokens{

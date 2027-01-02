@@ -125,7 +125,17 @@ func scanProject(dir, goal string, limit int) (out Route, all map[string]Source)
 	return
 }
 
-func classify(goal string) string {
+// Match a request at the start of the message. An example in the middle of
+// "объясни, как мы сделаем ..." must not start a development job.
+var buildRequest = regexp.MustCompile(
+	`^(?:(?:привет|так|ну|а|теперь|давай|давайте|пожалуйста|вместе|мы|с тобой|лучше|попробуем) )*` +
+		`(?:сделаем|разработаем|создадим|напишем|реализуем|соберем|сделай|создай|разработай|напиши|` +
+		`(?:хочу|можешь|можете|сможешь|предлагаю|нужно|надо|давай|давайте) (?:мне |нам |пожалуйста )?` +
+		`(?:сделать|создать|разработать|написать|реализовать|собрать)) (.+)$`)
+
+var smallEdit = regexp.MustCompile(`^(?:(?:эту|этот|мне|нам|пожалуйста) )*(?:кнопк|заголов|цвет |шрифт|текст |отступ|фон |потемнее|побольше|поменьше|светлее|крупнее|темнее)`)
+
+func explicitControl(goal string) string {
 	g := strings.Trim(strings.ToLower(strings.TrimSpace(goal)), ".!? ")
 	switch g {
 	case "статус", "что сейчас происходит", "как дела", "прогресс", "status", "что готово", "что уже сделано":
@@ -139,6 +149,15 @@ func classify(goal string) string {
 	case "откати", "откати изменения", "undo":
 		return "undo"
 	}
+	return ""
+}
+
+// Legacy workspace clients still call Route with no explicit choice.
+func classify(goal string) string {
+	if command := explicitControl(goal); command != "" {
+		return command
+	}
+	g := strings.Trim(strings.ToLower(strings.TrimSpace(goal)), ".!? ")
 	has := func(keys ...string) bool {
 		for _, k := range keys {
 			if strings.Contains(g, k) {
@@ -152,6 +171,26 @@ func classify(goal string) string {
 	}
 	if strings.HasPrefix(g, "как ") || strings.HasPrefix(g, "почему ") || strings.HasPrefix(g, "что делает") || strings.HasPrefix(g, "объясни") {
 		return "inspect"
+	}
+	words := strings.FieldsFunc(strings.ReplaceAll(g, "ё", "е"), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	if m := buildRequest.FindStringSubmatch(strings.Join(words, " ")); m != nil {
+		object := strings.TrimPrefix(strings.TrimPrefix(m[1], "мне "), "нам ")
+		switch {
+		case strings.HasPrefix(object, "план "), object == "план":
+			return "plan"
+		case strings.HasPrefix(object, "как "), strings.HasPrefix(object, "почему "), strings.HasPrefix(object, "что "):
+			return "inspect"
+		case has("в текущем проекте", "в существующем проекте", "в этом проекте"):
+			return "team"
+		case has("с нуля", "новый проект"):
+			return "new"
+		case smallEdit.MatchString(object), has("в файле"):
+			return "quick"
+		default:
+			return "new"
+		}
 	}
 	if has("запусти тест", "прогони тест", "собери и запусти") {
 		return "run"
@@ -184,9 +223,12 @@ func classify(goal string) string {
 }
 
 func (c *Controller) Route(goal, choice string) Route {
-	intent := classify(goal)
-	if choice != "" && choice != "auto" {
-		intent = choice
+	if choice == "control" {
+		return Route{Intent: explicitControl(goal)}
+	}
+	intent := choice
+	if choice == "" || choice == "auto" {
+		intent = classify(goal)
 	}
 	switch intent {
 	case "new", "consult":
@@ -277,6 +319,9 @@ func editStep(j *Job, r Request) error {
 }
 
 func amend(j *Job, r Request) error {
+	if j.coordinating() {
+		return conflict
+	}
 	if j.Spec.Mode != Developer || j.Spec.RunOnly || j.Spec.Pipeline == "onboarding" || strings.TrimSpace(r.Value) == "" || len(r.Value) > 8192 || j.Applied {
 		return invalid
 	}

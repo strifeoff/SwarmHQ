@@ -17,6 +17,13 @@ import (
 
 type windowsScreen struct{}
 
+func (windowsScreen) geometry() display { defer pixels()(); return screenBounds() }
+func (windowsScreen) pointer() (p [2]int32) {
+	defer pixels()()
+	userDLL.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&p)))
+	return
+}
+
 func init() { screenFactory = func() screenDriver { return windowsScreen{} } }
 
 var userDLL = windows.NewLazySystemDLL("user32.dll")
@@ -132,6 +139,10 @@ func mouse(flags uint32, delta int) inputRecord {
 }
 func (w windowsScreen) input(s display, e inputEvent) error {
 	defer pixels()()
+	owner := activeScreen.Load()
+	if owner == nil || !owner.fresh() {
+		return screenErr
+	}
 	if s != screenBounds() {
 		return errors.New("Размер рабочего стола изменился")
 	}
@@ -168,6 +179,9 @@ func (w windowsScreen) input(s display, e inputEvent) error {
 		return sendRecord(events)
 	}
 	move := func(x, y int) error {
+		if activeScreen.Load() != owner || !owner.fresh() {
+			return screenErr
+		}
 		xx, yy := s.left+x*s.w/s.width, s.top+y*s.h/s.height
 		if agentWindow(win("WindowFromPoint", uintptr(uint32(xx))|uintptr(uint32(yy))<<32)) || win("SetCursorPos", uintptr(xx), uintptr(yy)) == 0 {
 			return errors.New("Недоступная область или окно Agentum")
@@ -189,13 +203,15 @@ func (w windowsScreen) input(s display, e inputEvent) error {
 			return err
 		}
 		defer sendRecord([]inputRecord{mouse(4, 0)})
+		prev := w.pointer()
 		for i := 1; i <= 16; i++ {
-			if w.emergency() || activeScreen.Load() == nil {
+			if w.emergency() || activeScreen.Load() != owner || !owner.fresh() || w.pointer() != prev {
 				return screenErr
 			}
 			if err := move(e.X+(e.ToX-e.X)*i/16, e.Y+(e.ToY-e.Y)*i/16); err != nil {
 				return err
 			}
+			prev = w.pointer()
 			time.Sleep(10 * time.Millisecond)
 		}
 		return nil

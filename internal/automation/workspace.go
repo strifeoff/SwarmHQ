@@ -59,7 +59,7 @@ func read(root *os.Root, p string) (Source, error) {
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
 			return Source{}, foundation.ErrSource
 		}
-		if cur == p && (!info.Mode().IsRegular() || info.Size() > 64<<10) {
+		if cur == p && (!info.Mode().IsRegular() || info.Size() > MaxFileBytes) {
 			return Source{}, foundation.ErrSource
 		}
 	}
@@ -68,8 +68,8 @@ func read(root *os.Root, p string) (Source, error) {
 		return Source{}, foundation.ErrSource
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 65537))
-	if err != nil || len(b) > 65536 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+	b, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	if err != nil || len(b) > MaxFileBytes || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return Source{}, foundation.ErrSource
 	}
 	return Source{Path: p, Hash: checksum(b), Text: string(b)}, nil
@@ -122,8 +122,8 @@ func verifyFile(p, s string) error {
 	if !safeName(p) {
 		return badAnswer("Запрещён путь или тип файла %q", excerpt(p, 200))
 	}
-	if len(s) > 64<<10 || strings.TrimSpace(s) == "" || !utf8.ValidString(s) {
-		return badAnswer("Файл %q должен содержать непустой текст UTF-8 до 64 КиБ. Получено %d байт", p, len(s))
+	if len(s) > MaxFileBytes || strings.TrimSpace(s) == "" || !utf8.ValidString(s) {
+		return badAnswer("Файл %q должен содержать непустой текст UTF-8 до 256 КиБ. Получено %d байт", p, len(s))
 	}
 	switch strings.ToLower(path.Ext(p)) {
 	case ".go":

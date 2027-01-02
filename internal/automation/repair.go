@@ -162,11 +162,14 @@ func applyRepair(j *Job, t *Task, answer string) error {
 			body = files[e.Path]
 		}
 		if e.Old == "" || strings.Count(body, e.Old) != 1 {
+			if _, exists := files[e.Path]; exists && body == files[e.Path] {
+				return editMismatch{answerIssue{detail: mismatchContext(e.Path, body, e.Old)}}
+			}
 			return badAnswer("Замена в %q требует одного точного совпадения непустого old", excerpt(e.Path, 200))
 		}
 		updates[e.Path] = strings.Replace(body, e.Old, e.New, 1)
-		if len(updates[e.Path]) > 64<<10 {
-			return badAnswer("После исправления файл %q превышает 64 КиБ", excerpt(e.Path, 200))
+		if len(updates[e.Path]) > MaxFileBytes {
+			return badAnswer("После исправления файл %q превышает 256 КиБ", excerpt(e.Path, 200))
 		}
 	}
 	if len(updates) > 12 {

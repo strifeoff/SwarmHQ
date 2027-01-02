@@ -10,6 +10,7 @@ import (
 	"agentum/internal/notify"
 	"agentum/internal/orchestr"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -75,6 +76,7 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 		}
 		var req struct {
 			Action, ID, Goal, Choice, Directory string
+			Preview                             bool
 			Version                             int64
 		}
 		if !decodeJSON(w, r, &req) {
@@ -100,6 +102,13 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 		case "stop-screen":
 			a.StopDesktop(req.ID)
 			out = true
+		case "screen":
+			tool := l.mcp.desktop(a.DesktopGrant(req.ID))
+			if tool == nil {
+				out = screenStatus{Stopped: true, Message: "Доступ завершён"}
+			} else {
+				out, err = tool.command(req.Choice, req.Version, req.Preview)
+			}
 		default:
 			err = foundation.ErrInvalid
 		}
@@ -157,11 +166,32 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		cmd = input.Request
-		if cmd.Spec.Desktop || ((input.Access.Desktop || input.Access.Web) && (cmd.Action != "start" || cmd.Spec.Mode == automation.Operator)) {
+		grantDesktop := cmd.Action == "allow_desktop"
+		if grantDesktop && (!input.Access.Desktop || input.Access.Screen == nil || input.Access.Web || input.Access.SSH != nil || input.Access.Image != "" || len(cmd.Spec.ChatRoles) != 1) {
+			foundationError(w, foundation.ErrDenied)
+			return
+		}
+		if cmd.Spec.Desktop || cmd.Spec.DesktopRole != "" || input.Access.Screen != nil && !input.Access.Desktop || ((input.Access.Desktop || input.Access.Web) && (cmd.Action != "start" && !grantDesktop || cmd.Spec.Mode == automation.Operator)) {
 			foundationError(w, foundation.ErrDenied)
 			return
 		}
 		cmd.Spec.Desktop = input.Access.Desktop
+		if cmd.Spec.Desktop {
+			settings := input.Access.Screen
+			if settings == nil {
+				settings = &screenOptions{Mode: "auto"}
+				input.Access.Screen = settings
+			}
+			if settings.Role == "" && len(cmd.Spec.ChatRoles) > 0 {
+				settings.Role = cmd.Spec.ChatRoles[0]
+			}
+			idx := slices.Index(cmd.Spec.ChatRoles, settings.Role)
+			if idx < 0 || !slices.Contains([]string{"auto", "vision", "helper", "uia"}, settings.Mode) || settings.Mode == "helper" && (settings.Helper == "" || settings.Binding == "") {
+				writeError(w, 400, "Проверьте роль управления ПК и режим зрения.")
+				return
+			}
+			cmd.Spec.DesktopRole = fmt.Sprintf("chat-%d", idx)
+		}
 		reconnect := cmd.Action == "resume" || cmd.Action == "develop"
 		if len(cmd.Spec.MCP) > 0 && ((!reconnect && (cmd.Action != "start" || len(cmd.Spec.ChatRoles) == 0)) || !l.mcp.valid(cmd.Spec.MCP)) {
 			writeError(w, 409, "Подключите инструменты MCP заново через «+ Роль».")
@@ -205,7 +235,7 @@ func (l *LocalFoundation) handleAutomation(w http.ResponseWriter, r *http.Reques
 		cmd.Key = r.Header.Get("Idempotency-Key")
 		var existingGrant bool
 		if len(extras) > 0 {
-			if cmd.Action != "start" || len(cmd.Spec.ChatRoles) == 0 {
+			if (cmd.Action != "start" && !grantDesktop) || len(cmd.Spec.ChatRoles) == 0 {
 				foundationError(w, foundation.ErrInvalid)
 				return
 			}

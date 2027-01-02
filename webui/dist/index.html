@@ -30,6 +30,12 @@
       <div id="conn" class="muted side-info"></div>
     </div>
   </aside>
+  <aside id="work-panel" hidden aria-label="Ход работы" data-page="task">
+    <div class="work-head"><button type="button" id="work-task" aria-pressed="true">Задача</button><button type="button" id="work-graph" aria-pressed="false">Граф</button>
+    <button type="button" id="work-close" class="ghost" aria-label="Свернуть задачу">×</button></div>
+    <div id="work-title"></div>
+    <div id="work-body"></div>
+  </aside>
   <section class="chat">
     <div id="drop-hint" class="drop-hint hidden">📎 Отпустите файлы, чтобы приложить их к сообщению</div>
     <button id="side-open" type="button" class="ghost icon side-open hidden" title="Показать диалоги">›</button>
@@ -47,31 +53,41 @@
     <div id="messages" class="messages" aria-live="polite"></div>
     <form id="composer" class="composer">
       <div class="chat-workflow" id="chat-workflow">
-        <fieldset class="chat-modes"><legend class="hidden">Режим работы</legend>
-          <label><input type="radio" name="chat-mode" value="single" checked><span>Чат</span></label>
-          <label><input type="radio" name="chat-mode" value="developer"><span>Разработчик</span></label>
-          <label><input type="radio" name="chat-mode" value="operator"><span>Оператор</span></label>
-        </fieldset>
+        <button id="work-open" type="button" hidden>Ход работы</button>
+        <button type="button" id="dev-library" hidden>Библиотека</button>
+        <button type="button" id="dev-info" hidden>Проект и среда</button>
+        <details id="work-settings" hidden><summary>Параметры</summary>
+        <div class="work-pop">
         <div id="dev-harness" hidden>
+          <div class="dev-routing" role="group" aria-label="Состав команды">
+            <button type="button" data-choice="auto" aria-pressed="true" title="Прораб выберет способ работы">Авто</button>
+            <button type="button" data-choice="solo" aria-pressed="false" title="Только главная роль">Один агент</button>
+            <button type="button" data-choice="team" aria-pressed="false" title="План, исполнители и граф">Команда</button>
+          </div>
           <select id="dev-route" aria-label="Как выполнить запрос">
-            <option value="auto">Авто · по запросу</option><option value="consult">Вопрос без файлов</option>
+            <option value="auto">Решает Прораб</option><option value="solo">Без делегирования</option><option value="consult">Вопрос без файлов</option>
             <option value="inspect">Изучить проект</option><option value="plan">Только план</option>
             <option value="quick">Быстрая правка</option><option value="team">Команда · доработка</option>
             <option value="new">Новый проект</option><option value="run">Запуск и тесты</option>
           </select>
-          <label title="Запросы к DuckDuckGo и чтение публичных страниц в этом задании"><input type="checkbox" id="dev-web"> Поиск в сети</label>
-          <label title="Весь рабочий стол на одно задание"><input type="checkbox" id="dev-screen"> Управление ПК</label>
-          <button type="button" id="dev-library">Библиотека</button>
+          <label title="Запросы к DuckDuckGo и чтение публичных страниц в этом задании"><input type="checkbox" id="dev-web" checked> Поиск в сети</label>
+          <label title="Весь рабочий стол на одно задание"><input type="checkbox" id="dev-screen"> Запросить управление ПК для следующего задания</label>
+          <button type="button" id="screen-settings">Зрение и ввод</button>
+
           <label title="Добавить подходящие одобренные материалы этой папки"><input type="checkbox" id="dev-recall" checked> Память и навыки</label>
-          <button type="button" id="dev-info">Проект и среда</button>
+
+
         </div>
-        <span id="chat-mode-hint" class="muted"></span>
+
         <button id="operator-link" type="button" hidden>Подключить бота</button>
         <label id="chat-hybrid-row" hidden title="Для новых заданий. Общая доска, передача свободных поручений, выбор уровня рассуждений и взаимопроверка. Проверка требует дополнительных запросов."><input id="chat-hybrid" type="checkbox" checked> Гибридная команда</label>
-        <label id="chat-facts-row" hidden><input id="chat-facts" type="checkbox"> Передать команде до 20 подтверждённых записей доски знаний</label>
+        <label id="chat-facts-row" hidden><input id="chat-facts" checked type="checkbox"> Передать команде до 20 подтверждённых записей доски знаний</label>
+        <label id="chat-external-row" hidden><input type="checkbox" id="chat-external" checked> Разрешаю отправку данных моделям вне этого ПК</label>
+        </div></details>
+        <span id="chat-mode-hint" class="muted"></span>
+        <div id="dev-decision" hidden><span></span><button type="button">Остановить</button></div>
         <label id="ssh-consent-row" hidden><input id="ssh-consent" type="checkbox"> <span id="ssh-summary"></span></label>
         <label id="mcp-consent-row" hidden><input id="mcp-consent" type="checkbox"> Разрешаю команде вызовы MCP в этом запросе</label>
-        <label id="chat-external-row" hidden><input type="checkbox" id="chat-external"> Разрешаю отправку данных моделям вне этого ПК</label>
       </div>
       <div id="dev-info-panel" hidden></div>
       <div id="dev-target" hidden><span></span><button type="button">Сбросить</button></div>
@@ -531,6 +547,7 @@
     <div id="role-picker-list" class="role-picker-list"></div>
     <button id="role-image" type="button" class="role-picker-item">Генератор изображений · Подписка ChatGPT</button>
     <button id="role-ssh" type="button" class="role-picker-item">SSH · Команды на сервере</button>
+    <button id="role-desktop" type="button" class="role-picker-item">Управление ПК · Экран и ввод</button>
     <button id="role-mcp" type="button" class="role-picker-item">MCP · Подключить инструменты для команды</button>
     <div class="modal-actions">
       <button id="role-picker-new" type="button" class="primary">Создать новую роль</button>

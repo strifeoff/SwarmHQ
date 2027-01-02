@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -53,6 +54,7 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 		t.Setenv(key, dir)
 	}
 	var fix atomic.Int32
+	var permissionRequests, desktopRuns atomic.Int32
 	var plans, workers, reviews, formats atomic.Int32
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if clientTools && r.URL.Path == "/api/nodes" {
@@ -81,6 +83,32 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 		sys, prompt := in.Messages[0].Content, in.Messages[len(in.Messages)-1].Content
 		var reply string
 		switch {
+		case strings.Contains(sys, "Ты оркестратор Agentum"):
+			var msg struct{ Request string }
+			if json.Unmarshal([]byte(prompt), &msg) != nil {
+				t.Error("wrong director input")
+			}
+			switch msg.Request {
+			case "Проверка разрешения", "Проверка отказа":
+				permissionRequests.Add(1)
+				reply = `{"action":"request_permission","permission":"desktop","text":"Нужен доступ к ПК"}`
+			case "Проверь поиск":
+				reply = `{"action":"use_tools"}`
+			case "Как работает index.html?":
+				reply = `{"action":"inspect_project"}`
+			case "Измени index.html":
+				reply = `{"action":"quick_edit"}`
+			case "Запусти тесты":
+				reply = `{"action":"run_checks"}`
+			default:
+				reply = `{"action":"create_plan","scope":"new"}`
+			}
+		case strings.Contains(sys, "Работай как один агент") && strings.Contains(prompt, "Проверка разрешения"):
+			desktopRuns.Add(1)
+			if len(in.Tools) != 1 || in.Tools[0].Function.Name != "computer" {
+				t.Error("wrong desktop tools")
+			}
+			reply = "Управление предоставлено тестовой роли"
 		case strings.Contains(sys, "Работай как один агент") && strings.Contains(prompt, "Проверка расписания"):
 			if len(in.Tools) > 0 || strings.Contains(prompt, "library_reference") || strings.Contains(prompt, "untouched") {
 				t.Error("unexpected background access")
@@ -250,8 +278,25 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 	if err := chromedp.Do(test, chromedp.EmulateViewport(1480, 1000)); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(test, chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.Click(css(`label:has(input[value=developer]) span`))); err != nil {
+	if err := chromedp.Do(test, chromedp.Navigate(strings.TrimSpace(link)), chromedp.WaitVisible(css("#roles .role-card.main")), chromedp.WaitVisible(css("#dev-library"))); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" && !clientTools && !recoverReview {
+		if err := chromedp.Do(test,
+			chromedp.Click(css("#roles .add")), chromedp.Click(css("#role-desktop")),
+			chromedp.WaitVisible(css("#integration-body select")),
+			chromedp.Click(css("#integration-body input[type=checkbox]")),
+			chromedp.Click(css("#integration-body button.primary")),
+			chromedp.Click(css("#work-settings summary")), chromedp.WaitVisible(css("#dev-screen:checked")),
+			chromedp.Click(css("#screen-settings")),
+			chromedp.WaitVisible(css("#integration-body input:checked")),
+			chromedp.Click(css("#integration-body button:last-child")),
+			chromedp.WaitReady(css("#dev-screen:not(:checked)")),
+			chromedp.WaitNotVisible(css("#integrations")),
+			chromedp.Click(css("#prompt")),
+		); err != nil {
+			t.Fatal("desktop role settings", err)
+		}
 	}
 	if chatGPT {
 		if err := chromedp.Do(test, chromedp.Click(css("#roles .add")), chromedp.WaitVisible(css("#role-image")), chromedp.Click(css("#role-ssh")), chromedp.SendKeys(css(".ssh-fields input[placeholder='server.example.org']"), "example.invalid"), chromedp.SendKeys(css(".ssh-fields input[placeholder='deploy']"), "tester"), chromedp.Click(css("#integration-body button.primary")), chromedp.Click(css("#ssh-consent"))); err != nil {
@@ -259,14 +304,14 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 		}
 	}
 	if clientTools {
-		if err := chromedp.Do(test, chromedp.Click(css("#chat-external"))); err != nil {
+		if err := chromedp.Do(test, chromedp.WaitReady(css("#chat-external:checked"))); err != nil {
 			t.Fatal(err)
 		}
 	}
 	planCtx, stopPlan := context.WithTimeout(test, 12*time.Second)
 	defer stopPlan()
 	if err := chromedp.Do(planCtx, chromedp.SendKeys(css("#prompt"), "Сделать приложение"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-allow button"))); err != nil {
-		detail, _ := chromedp.Run(test, chromedp.Evaluate[string](`document.querySelector('#status')?.textContent + ' / ' + document.querySelector('.chat-run-state')?.textContent`))
+		detail, _ := chromedp.Run(test, chromedp.Evaluate[string](`[document.querySelector('#status')?.textContent, document.querySelector('.chat-run-state')?.textContent,document.querySelector('dialog[open]')?.id,document.querySelector('#send').disabled,document.querySelector('#prompt').value,document.body.innerText.slice(-650)].join(' / ')`))
 		t.Fatal("plan", err, detail)
 	}
 	if chatGPT {
@@ -428,10 +473,10 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 			poll(`[...document.querySelectorAll('.lib-section button')].find(x=>x.textContent==='Остановить').click()||true`),
 			poll(`document.querySelector('.lib-section textarea')&&!document.querySelector('#integration-body').textContent.includes('Запусков 1')`),
 			chromedp.Click(css("#integration-close")),
-			chromedp.Click(css("#dev-web")),
+			chromedp.WaitReady(css("#dev-web:checked")),
 			chromedp.SendKeys(css("#prompt"), "Проверь поиск"),
 			chromedp.Click(css("#send")),
-			poll(`document.body.innerText.includes("Инструменты поиска доступны")&&!document.querySelector("#dev-web").checked&&!document.querySelector(".dev-single .flow-node")`)); err != nil {
+			poll(`document.body.innerText.includes("Инструменты поиска доступны")&&document.querySelector("#dev-web").checked&&!document.querySelector(".dev-single .flow-node")`)); err != nil {
 			t.Fatal("web access", err)
 		}
 		if err := chromedp.Do(test, chromedp.SendKeys(css("#prompt"), "Как работает index.html?"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-single .msg-body")), poll(`[...document.querySelectorAll('.dev-single')].at(-1)?.textContent.includes('Разбор исходника')`), chromedp.SendKeys(css("#prompt"), "Измени index.html"), chromedp.Click(css("#send")), chromedp.WaitVisible(css(".dev-allow button")), chromedp.Click(css(".dev-allow button")), poll(`document.body.innerText.includes('Применено в рабочей папке')`)); err != nil {
@@ -449,7 +494,7 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 			chromedp.Click(css("#send")),
 			chromedp.WaitVisible(css(".dev-allow button")),
 			chromedp.Click(css(".dev-allow button")),
-			poll(`[...document.querySelectorAll('.chat-run')].at(-1).querySelector('.chat-run-state')?.textContent==='Готово'`)); err != nil {
+			poll(`document.querySelector('#work-body .chat-run:not([hidden]) .chat-run-state')?.textContent==='Готово'`)); err != nil {
 			t.Fatal("local checks", err)
 		}
 		if os.Getenv("AGENTUM_DOCKER_TEST") == "1" {
@@ -466,6 +511,39 @@ func runDevelopmentBrowser(t *testing.T, recoverReview bool, model string) {
 				poll(`(()=>{const job=[...document.querySelectorAll('.chat-run')].at(-1);return job.textContent.includes('Docker · сборка')&&job.querySelector('.chat-run-state')?.textContent==='Готово'})()`)); err != nil {
 				t.Fatal("docker checks", err)
 			}
+		}
+	}
+	if runtime.GOOS == "windows" && !clientTools && !recoverReview {
+		// The mock only checks the grant. It never requests a real frame or input.
+		access, stop := context.WithTimeout(test, 16*time.Second)
+		defer stop()
+		if err := chromedp.Do(access,
+			chromedp.Click(css("#prompt")), chromedp.SendKeys(css("#prompt"), "Проверка разрешения"), chromedp.Click(css("#send")),
+			chromedp.WaitVisible(css(".desktop-allow")),
+			chromedp.SendKeys(css("#prompt"), "Черновик"),
+			chromedp.Click(css(".desktop-config")),
+			chromedp.WaitVisible(css("#integration-body select")),
+			chromedp.Evaluate[chromedp.Void](`const mode=document.querySelectorAll('#integration-body select')[1];mode.value='uia';mode.dispatchEvent(new Event('change'))`),
+			chromedp.Click(css("#integration-body button.primary")),
+			chromedp.WaitNotVisible(css("#integrations")),
+			chromedp.Click(css(".desktop-allow")),
+			chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+				_, e := chromedp.Run(ctx, chromedp.Poll[bool](`!document.querySelector('.desktop-allow')&&document.body.innerText.includes('Управление предоставлено тестовой роли')&&document.querySelector('#prompt').value==='Черновик'`))
+				return e
+			}),
+			chromedp.Click(css("#prompt")), chromedp.Evaluate[chromedp.Void](`document.querySelector("#prompt").value=""`),
+			chromedp.SendKeys(css("#prompt"), "Проверка отказа"), chromedp.Click(css("#send")),
+			chromedp.WaitVisible(css(".desktop-deny")), chromedp.Click(css(".desktop-deny")),
+			chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+				_, e := chromedp.Run(ctx, chromedp.Poll[bool](`document.body.innerText.includes('Доступ к ПК отклонён')`))
+				return e
+			}),
+		); err != nil {
+			detail, _ := chromedp.Run(test, chromedp.Evaluate[string](`document.body.innerText.slice(-650)+' / '+document.querySelector('#prompt').value`))
+			t.Fatal("permission flow", err, detail)
+		}
+		if permissionRequests.Load() != 2 || desktopRuns.Load() != 1 {
+			t.Fatal("permission replay", permissionRequests.Load(), desktopRuns.Load())
 		}
 	}
 	for file, expected := range map[string]string{filepath.Join(dir, "index.html"): "untouched", filepath.Join(path, "dist", "index.html"): "<!doctype html><h1>Ready</h1>"} {

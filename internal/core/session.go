@@ -50,16 +50,18 @@ const maxParallelTools = 8
 // ClearInbox: the inbox they serve is guarded on its own and safe to touch
 // from another goroutine while Run loops.
 type Session struct {
-	provider   Provider
-	model      string
-	historyMu  sync.RWMutex
-	history    []Message
-	system     string
-	tools      *ToolRegistry
-	roleLimits *RoleLimits
-	maxSteps   int
-	maxTokens  int
-	observer   func(StreamEvent) error
+	provider       Provider
+	model          string
+	historyMu      sync.RWMutex
+	history        []Message
+	system         string
+	tools          *ToolRegistry
+	roleLimits     *RoleLimits
+	finishReadLoop func()
+	readsExhausted func() bool
+	maxSteps       int
+	maxTokens      int
+	observer       func(StreamEvent) error
 
 	inboxMu   sync.Mutex
 	inbox     []string
@@ -100,6 +102,12 @@ func (s *Session) SetLimits(maxSteps, maxTokens int) *Session {
 		s.maxTokens = maxTokens
 	}
 	return s
+}
+
+// FinishReadLoop permits one final answer without tools after stalled reads.
+func (s *Session) FinishReadLoop(exhausted func() bool, notify func()) {
+	s.finishReadLoop = notify
+	s.readsExhausted = exhausted
 }
 
 // SetRoleGuard replaces the generic step cap for interactive roles.
@@ -226,6 +234,7 @@ func (s *Session) RunImages(ctx context.Context, prompt string, images []string)
 	history := append(s.History(), Message{Role: "user", Content: prompt, Images: images})
 	frameAt := -1
 	guard := loopGuard{limits: s.roleLimits}
+	var stalled error
 	for step := 1; ; step++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -239,7 +248,11 @@ func (s *Session) RunImages(ctx context.Context, prompt string, images []string)
 				history = append(history, Message{Role: "user", Content: note})
 			}
 		}
-		err := s.provider.ChatStream(ctx, s.model, s.request(history), s.tools.Specs(), func(ev StreamEvent) error {
+		specs := s.tools.Specs()
+		if stalled != nil {
+			specs = nil
+		}
+		err := s.provider.ChatStream(ctx, s.model, s.request(history), specs, func(ev StreamEvent) error {
 			if err := acc.Add(ev); err != nil {
 				return err
 			}
@@ -261,12 +274,24 @@ func (s *Session) RunImages(ctx context.Context, prompt string, images []string)
 			s.SetHistory(history)
 			return reply.Content, nil
 		}
+		if stalled != nil {
+			return "", stalled
+		}
 		frames := make(chan string, 1)
 		results := s.runTools(context.WithValue(ctx, visualKey{}, frames), reply.ToolCalls)
-		if err := guard.check(reply.ToolCalls, results); err != nil {
-			return "", err
-		}
 		history = append(history, results...)
+		loopErr := guard.check(reply.ToolCalls, results)
+		if loopErr == nil && s.readsExhausted != nil && s.readsExhausted() {
+			loopErr = ErrNoProgress
+		}
+		if err := loopErr; err != nil {
+			if s.finishReadLoop == nil {
+				return "", err
+			}
+			stalled = err
+			s.finishReadLoop()
+			history = append(history, Message{Role: "user", Content: "Дальнейшее чтение остановлено. Заверши этап по имеющимся данным в требуемом формате без инструментов. Укажи пробелы, не утверждай успех без проверки."})
+		}
 		select {
 		case frame := <-frames:
 			frameAt = len(history)
